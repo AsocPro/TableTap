@@ -11,9 +11,10 @@ export function handleInput(
     // the SDK truncates fractions, so sending raw float deltas would lose sub-unit movement.
     // At high zoom one screen pixel is well under one board unit, which would make slow drags
     // barely move the unit. Sending the difference of rounded positions never loses movement.
+    // Mouse moves are sent to the server even when nothing is being dragged, so that things
+    // like live cursors and highlights can be driven server-side later.
     let lastX = 0;
     let lastY = 0;
-    let dragging = false;
 
     // Two or more fingers are reserved for pan/zoom (see BoardView)
     function isMultiTouch(event: Event) {
@@ -48,14 +49,13 @@ export function handleInput(
         const point = toBoardUnits(raw);
         lastX = point.x;
         lastY = point.y;
-        dragging = true;
 
         // Send mousedown event to server
         dbConnection.reducers.handleMouseEvent(game_id, "mousedown", point.x, point.y, 0, 0);
     }
 
     function moveUnit(event: MouseEvent | TouchEvent) {
-        if (!dragging || isHistoricalView() || isMultiTouch(event)) return;
+        if (isHistoricalView() || isMultiTouch(event)) return;
         event.preventDefault();
 
         const raw = pointFrom(event);
@@ -65,7 +65,6 @@ export function handleInput(
         // Calculate offset from last position (whole units, so nothing is truncated away)
         const offsetX = point.x - lastX;
         const offsetY = point.y - lastY;
-        if (offsetX === 0 && offsetY === 0) return;
         lastX = point.x;
         lastY = point.y;
 
@@ -74,9 +73,8 @@ export function handleInput(
     }
 
     function stopMove(event?: Event) {
-        if (!dragging || isHistoricalView()) return;
+        if (isHistoricalView()) return;
         if (event instanceof MouseEvent && event.button !== 0) return;
-        dragging = false;
 
         // Send mouseup event to server
         dbConnection.reducers.handleMouseEvent(game_id, "mouseup", lastX, lastY, 0, 0);
