@@ -80,7 +80,7 @@ export class ActionLog {
 
         try {
             // Format timestamp
-            const timestamp = Date(action.timestamp);
+            const timestamp = action.timestamp.toDate();
             const timeString = timestamp.toLocaleString();
             
             // Create entry content

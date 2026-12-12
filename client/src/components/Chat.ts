@@ -114,7 +114,7 @@ export class Chat {
         messageElement.style.maxWidth = '80%';
 
         // Format timestamp
-        const timestamp = new Date(Number(action.timestamp));
+        const timestamp = action.timestamp.toDate();
         const timeString = timestamp.toLocaleTimeString();
 
         // Create message content
