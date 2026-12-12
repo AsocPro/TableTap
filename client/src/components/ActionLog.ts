@@ -1,12 +1,11 @@
 import { DbConnection } from '../module_bindings';
-import { Game } from '../game';
 
 export class ActionLog {
     private logViewer!: HTMLDivElement;
-    private game_id: bigint;
+    private onSelect: (actionId: number | null) => void;
 
-    constructor(container: HTMLElement, dbConnection: DbConnection, game_id: bigint) {
-        this.game_id = game_id;
+    constructor(container: HTMLElement, dbConnection: DbConnection, onSelect: (actionId: number | null) => void) {
+        this.onSelect = onSelect;
         this.createLogViewer(container);
         this.setupActionListeners(dbConnection);
     }
@@ -16,6 +15,7 @@ export class ActionLog {
         this.logViewer = document.createElement('div');
         this.logViewer.style.cssText = `
             height: 100%;
+            box-sizing: border-box;
             overflow-y: auto;
             padding: 10px;
             background: #f5f5f5;
@@ -129,7 +129,7 @@ export class ActionLog {
         logEntry.style.background = '#e8f5e9';
 
         // Update game state
-        this.game.drawFromGameState(actionId);
+        this.onSelect(actionId);
     }
 
     private resetView() {
@@ -140,6 +140,6 @@ export class ActionLog {
         });
 
         // Reset to current state
-        this.game.drawFromGameState(null);
+        this.onSelect(null);
     }
 } 

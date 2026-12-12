@@ -1,5 +1,5 @@
-import type { Unit } from "./module_bindings";
 import { DbConnection } from './module_bindings';
+import { boardPoint } from './board';
 
 export function handleInput(
     game_id: bigint,
@@ -7,71 +7,63 @@ export function handleInput(
     canvas: HTMLCanvasElement,
     isHistoricalView: () => boolean
 ) {
-    let startX = 0;
-    let startY = 0;
     let lastX = 0;
     let lastY = 0;
 
+    // Two or more fingers are reserved for pan/zoom (see BoardView)
+    function isMultiTouch(event: Event) {
+        return 'touches' in event && (event as TouchEvent).touches.length > 1;
+    }
+
+    function pointFrom(event: MouseEvent | TouchEvent) {
+        if ('touches' in event) {
+            const touch = event.touches[0];
+            return touch ? boardPoint(canvas, touch.clientX, touch.clientY) : null;
+        }
+        return boardPoint(canvas, event.clientX, event.clientY);
+    }
+
     function startMove(event: MouseEvent | TouchEvent) {
         if (isHistoricalView()) return;
-        event.preventDefault();
-        
-        const rect = canvas.getBoundingClientRect();
-        let x: number;
-        let y: number;
-
-        if ('touches' in event && event.touches.length > 0) {
-            const touch = event.touches[0]!;
-            x = touch.clientX - rect.left;
-            y = touch.clientY - rect.top;
-        } else if (event instanceof MouseEvent) {
-            x = event.clientX - rect.left;
-            y = event.clientY - rect.top;
-        } else {
+        // Only the primary button drags units; middle button is used for panning
+        if (event instanceof MouseEvent && event.button !== 0) return;
+        // A second finger ends the current drag instead of starting a new one
+        if (isMultiTouch(event)) {
+            stopMove();
             return;
         }
+        event.preventDefault();
 
-        startX = x;
-        startY = y;
-        lastX = x;
-        lastY = y;
+        const point = pointFrom(event);
+        if (!point) return;
+        lastX = point.x;
+        lastY = point.y;
 
         // Send mousedown event to server
-        dbConnection.reducers.handleMouseEvent(game_id, "mousedown", x, y, 0, 0);
+        dbConnection.reducers.handleMouseEvent(game_id, "mousedown", point.x, point.y, 0, 0);
     }
 
     function moveUnit(event: MouseEvent | TouchEvent) {
-        if (isHistoricalView()) return;
+        if (isHistoricalView() || isMultiTouch(event)) return;
         event.preventDefault();
-        
-        const rect = canvas.getBoundingClientRect();
-        let x: number;
-        let y: number;
 
-        if ('touches' in event && event.touches.length > 0) {
-            const touch = event.touches[0]!;
-            x = touch.clientX - rect.left;
-            y = touch.clientY - rect.top;
-        } else if (event instanceof MouseEvent) {
-            x = event.clientX - rect.left;
-            y = event.clientY - rect.top;
-        } else {
-            return;
-        }
+        const point = pointFrom(event);
+        if (!point) return;
 
         // Calculate offset from last position
-        const offsetX = x - lastX;
-        const offsetY = y - lastY;
-        lastX = x;
-        lastY = y;
+        const offsetX = point.x - lastX;
+        const offsetY = point.y - lastY;
+        lastX = point.x;
+        lastY = point.y;
 
         // Send mousemove event to server
-        dbConnection.reducers.handleMouseEvent(game_id, "mousemove", x, y, offsetX, offsetY);
+        dbConnection.reducers.handleMouseEvent(game_id, "mousemove", point.x, point.y, offsetX, offsetY);
     }
 
-    function stopMove() {
+    function stopMove(event?: Event) {
         if (isHistoricalView()) return;
-        
+        if (event instanceof MouseEvent && event.button !== 0) return;
+
         // Send mouseup event to server
         dbConnection.reducers.handleMouseEvent(game_id, "mouseup", lastX, lastY, 0, 0);
     }
@@ -86,4 +78,3 @@ export function handleInput(
     document.addEventListener('touchmove', moveUnit, { passive: false });
     document.addEventListener('touchend', stopMove);
 }
-

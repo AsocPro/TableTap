@@ -8,6 +8,8 @@ export class Renderer {
         units: CanvasRenderingContext2D;
         overlay: CanvasRenderingContext2D;
     };
+    // Bitmap pixels per board unit (includes zoom and device pixel ratio)
+    private scale = 1;
 
     constructor(
         contexts: {
@@ -20,9 +22,16 @@ export class Renderer {
         this.contexts = contexts;
     }
 
+    setScale(scale: number) {
+        this.scale = scale;
+    }
+
     clearLayer(layer: keyof typeof this.contexts) {
         const ctx = this.contexts[layer];
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+        ctx.restore();
     }
 
     clearAllLayers() {
@@ -33,6 +42,8 @@ export class Renderer {
     }
 
     drawShapes(ctx: CanvasRenderingContext2D, shapes: Unit[] | Terrain[] | Underlay[] | Overlay[]) {
+        ctx.save();
+        ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
         for (const shape of shapes) {
 
             ctx.fillStyle = shape.color;
@@ -63,6 +74,7 @@ export class Renderer {
                     break;
             }
         }
+        ctx.restore();
     }
 
     private drawCircle(ctx: CanvasRenderingContext2D, shape: Unit | Terrain | Underlay | Overlay) {

@@ -1,5 +1,4 @@
 import { DbConnection } from '../module_bindings';
-import { Chat } from '../components/Chat';
 
 export class ActionsTab {
     private container: HTMLDivElement;
@@ -19,7 +18,6 @@ export class ActionsTab {
         contentContainer.style.display = 'flex';
         contentContainer.style.flexDirection = 'column';
         contentContainer.style.gap = '20px';
-        contentContainer.style.height = '100%';
 
         // Create actions section
         const actionsSection = document.createElement('div');
@@ -52,18 +50,7 @@ export class ActionsTab {
         
         actionsSection.appendChild(resultDisplay);
 
-        // Create chat section
-        const chatSection = document.createElement('div');
-        chatSection.style.flexGrow = '1';
-        chatSection.style.minHeight = '200px';
-        chatSection.style.maxHeight = '300px';
-
-        // Add sections to content container
         contentContainer.appendChild(actionsSection);
-        contentContainer.appendChild(chatSection);
-
-        // Initialize chat component
-        new Chat(chatSection, this.dbConnection, this.game_id);
 
         // Add content container to main container
         this.container.appendChild(contentContainer);

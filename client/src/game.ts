@@ -2,13 +2,17 @@ import { Renderer } from "./renderer";
 import { handleInput } from "./input";
 import { DbConnection } from './module_bindings';
 import type { EventContext, Unit, Terrain, Underlay, Overlay, GameState } from './module_bindings';
-import { Identity, Timestamp } from '@clockworklabs/spacetimedb-sdk';
 import { GameSetupTab } from './tabs/GameSetupTab';
 import { ActionsTab } from './tabs/ActionsTab';
 import { ActionLog } from './components/ActionLog';
+import { Chat } from './components/Chat';
+import { BoardView } from './components/BoardView';
+import { AppLayout } from './components/AppLayout';
+import { BOARD_WIDTH, BOARD_HEIGHT } from './board';
 
 export class Game {
-    private canvasContainer: HTMLDivElement;
+    private boardElement: HTMLDivElement;
+    private boardView!: BoardView;
     private canvasLayers: {
         terrain: HTMLCanvasElement;
         underlay: HTMLCanvasElement;
@@ -35,10 +39,10 @@ export class Game {
     private renderScheduled: boolean;
     private game_id: bigint;
 
-    constructor(canvasId: string, gameId: bigint) {
+    constructor(root: HTMLElement, gameId: bigint, serverUri: string) {
         this.game_id = gameId;
         this.dbConnection = DbConnection.builder()
-            .withUri('ws://localhost:3000')
+            .withUri(serverUri)
             .withModuleName('tabletap')
             .onConnect((dbConnection, identity, token) => {
 
@@ -65,31 +69,18 @@ export class Game {
             overlays: []
         };
 
-        // Get the existing canvas and replace it with a container for multiple canvases
-        const existingCanvas = document.getElementById(canvasId) as HTMLCanvasElement;
-        const canvasWidth = 600;
-        const canvasHeight = 400;
-        
-        // Create a container for all canvases
-        this.canvasContainer = document.createElement('div');
-        this.canvasContainer.style.position = 'relative';
-        this.canvasContainer.style.width = `${canvasWidth}px`;
-        this.canvasContainer.style.height = `${canvasHeight}px`;
-        this.canvasContainer.style.margin = '0 auto';
-        
-        // Replace the existing canvas with our container
-        if (existingCanvas.parentNode) {
-            existingCanvas.parentNode.replaceChild(this.canvasContainer, existingCanvas);
-        }
+        // The board element holds all four layers; BoardView sizes and scrolls it
+        this.boardElement = document.createElement('div');
+        this.boardElement.className = 'board';
 
-        // Create the four canvas layers
+        // Create the four canvas layers (sized for zoom in onZoomChange)
         this.canvasLayers = {
-            terrain: this.createCanvasLayer(canvasWidth, canvasHeight, 1),
-            underlay: this.createCanvasLayer(canvasWidth, canvasHeight, 2),
-            units: this.createCanvasLayer(canvasWidth, canvasHeight, 3),
-            overlay: this.createCanvasLayer(canvasWidth, canvasHeight, 4)
+            terrain: this.createCanvasLayer(1),
+            underlay: this.createCanvasLayer(2),
+            units: this.createCanvasLayer(3),
+            overlay: this.createCanvasLayer(4)
         };
-        
+
         // Get the 2D contexts for each canvas
         this.ctx = {
             terrain: this.canvasLayers.terrain.getContext('2d')!,
@@ -104,24 +95,24 @@ export class Game {
           underlay: false,
           overlay: false,
         };
-    
+
         this.renderScheduled = false;
-        
+
         // Initialize renderer with empty game state
         this.renderer = new Renderer(this.ctx);
-        
+
         // Set up database callbacks
         this.setupDatabaseCallbacks();
-        
+
         // Set up input handling
         handleInput(this.game_id, this.dbConnection, this.canvasLayers.overlay, () => this.selectedAction !== null);
-        
-        // Create UI elements
-        this.createUI();
+
+        // Create the tabbed layout and mount it into the app root
+        this.createUI(root);
     }
 
     private setupEntityCallbacks<T extends { id: bigint }>(
-        collection: { 
+        collection: {
             onInsert: (cb: (ctx: EventContext, row: T) => void) => void;
             onUpdate: (cb: (ctx: EventContext, row: T) => void) => void;
             onDelete: (cb: (ctx: EventContext, row: T) => void) => void;
@@ -159,19 +150,19 @@ export class Game {
             this.currentGameState.units,
             'units'
         );
-        
+
         this.setupEntityCallbacks<Terrain>(
             this.dbConnection.db.terrain,
             this.currentGameState.terrains,
             'terrain'
         );
-        
+
         this.setupEntityCallbacks<Underlay>(
             this.dbConnection.db.underlay,
             this.currentGameState.underlays,
             'underlay'
         );
-        
+
         this.setupEntityCallbacks<Overlay>(
             this.dbConnection.db.overlay,
             this.currentGameState.overlays,
@@ -187,18 +178,28 @@ export class Game {
         this.dbConnection.db.action.onInsert(actionCallback);
     }
 
-    private createCanvasLayer(width: number, height: number, zIndex: number): HTMLCanvasElement {
+    private createCanvasLayer(zIndex: number): HTMLCanvasElement {
         const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        canvas.style.position = 'absolute';
-        canvas.style.left = '0';
-        canvas.style.top = '0';
+        canvas.width = BOARD_WIDTH;
+        canvas.height = BOARD_HEIGHT;
         canvas.style.zIndex = zIndex.toString();
-        this.canvasContainer.appendChild(canvas);
+        this.boardElement.appendChild(canvas);
         return canvas;
     }
-    
+
+    // Keep the bitmaps sharp at the current zoom and device pixel ratio
+    private onZoomChange(zoom: number) {
+        const pixelRatio = window.devicePixelRatio || 1;
+        for (const layer of Object.values(this.canvasLayers)) {
+            layer.width = Math.round(BOARD_WIDTH * zoom * pixelRatio);
+            layer.height = Math.round(BOARD_HEIGHT * zoom * pixelRatio);
+        }
+        this.renderer.setScale(this.canvasLayers.terrain.width / BOARD_WIDTH);
+        this.forceRenderGameState(this.selectedAction !== null
+            ? this.actionStates.get(this.selectedAction) ?? this.currentGameState
+            : this.currentGameState);
+    }
+
     private markLayerDirty(layer: keyof typeof this.dirtyLayers) {
       this.dirtyLayers[layer] = true;
       if (!this.renderScheduled) {
@@ -213,10 +214,10 @@ export class Game {
         requestAnimationFrame(this.render.bind(this, gameState));
     }
 
-    
+
     private render(gameState: GameState) {
       this.renderScheduled = false;
-    
+
       if (this.dirtyLayers.terrain) {
         this.renderer.clearLayer('terrain');
         this.renderer.drawShapes(this.ctx.terrain, gameState.terrains);
@@ -247,7 +248,7 @@ export class Game {
             this.forceRenderGameState(this.currentGameState);
             return;
         }
-        
+
         if (this.actionStates.has(actionId)) {
             this.selectedAction = actionId;
             const gameState = this.actionStates.get(actionId)!;
@@ -261,111 +262,29 @@ export class Game {
         this.forceRenderGameState(this.currentGameState);
     }
 
-    private createUI() {
-        // Create main container
-        const mainContainer = document.createElement('div');
-        mainContainer.style.display = 'flex';
-        mainContainer.style.flexDirection = 'column';
-        mainContainer.style.gap = '20px';
-        mainContainer.style.padding = '20px';
-
-        // Create top section for canvas and action log
-        const topSection = document.createElement('div');
-        topSection.style.display = 'flex';
-        topSection.style.gap = '20px';
-
-        // Create canvas section
-        const canvasSection = document.createElement('div');
-        canvasSection.style.width = '600px';
-        canvasSection.style.height = '400px';
-        canvasSection.style.position = 'relative';
-        canvasSection.style.backgroundColor = '#f0f0f0';
-        canvasSection.style.borderRadius = '4px';
-        canvasSection.style.overflow = 'hidden';
-
-        // Detach canvas container from its current parent if it exists
-        const parent = this.canvasContainer.parentElement;
-        if (parent) {
-            parent.removeChild(this.canvasContainer);
-        }
-        canvasSection.appendChild(this.canvasContainer);
-
-        // Create log section
-        const logSection = document.createElement('div');
-        logSection.style.width = '250px';
-        logSection.style.height = '400px';
-
-        // Create UI section for tabs
-        const uiSection = document.createElement('div');
-        uiSection.style.width = '100%';
-        uiSection.style.backgroundColor = '#fff';
-        uiSection.style.borderRadius = '4px';
-        uiSection.style.boxShadow = '0 1px 3px rgba(0,0,0,0.1)';
-
-        // Create tab container
-        const tabContainer = document.createElement('div');
-        tabContainer.style.display = 'flex';
-        tabContainer.style.borderBottom = '1px solid #eee';
-
-        // Create tabs
-        const gameSetupTab = document.createElement('div');
-        gameSetupTab.textContent = 'Game Setup';
-        gameSetupTab.style.padding = '10px';
-        gameSetupTab.style.cursor = 'pointer';
-        gameSetupTab.style.borderBottom = '2px solid #3498db';
-
-        const actionsTab = document.createElement('div');
-        actionsTab.textContent = 'Actions';
-        actionsTab.style.padding = '10px';
-        actionsTab.style.cursor = 'pointer';
-
-        // Create content panels
-        const gameSetupContent = document.createElement('div');
-        gameSetupContent.style.padding = '20px';
-        gameSetupContent.style.display = 'block';
-
+    private createUI(root: HTMLElement) {
+        // Each auxiliary section gets its own tab
+        const setupContent = document.createElement('div');
         const actionsContent = document.createElement('div');
-        actionsContent.style.padding = '20px';
-        actionsContent.style.display = 'none';
+        const chatContent = document.createElement('div');
+        const logContent = document.createElement('div');
 
-        // Add tab click handlers
-        gameSetupTab.addEventListener('click', () => {
-            gameSetupTab.style.borderBottom = '2px solid #3498db';
-            actionsTab.style.borderBottom = 'none';
-            gameSetupContent.style.display = 'block';
-            actionsContent.style.display = 'none';
-        });
-
-        actionsTab.addEventListener('click', () => {
-            actionsTab.style.borderBottom = '2px solid #3498db';
-            gameSetupTab.style.borderBottom = 'none';
-            actionsContent.style.display = 'block';
-            gameSetupContent.style.display = 'none';
-        });
-
-        // Assemble tabs
-        tabContainer.appendChild(gameSetupTab);
-        tabContainer.appendChild(actionsTab);
-        uiSection.appendChild(tabContainer);
-        uiSection.appendChild(gameSetupContent);
-        uiSection.appendChild(actionsContent);
-
-        // Initialize components
-        new GameSetupTab(gameSetupContent, this.dbConnection, this.canvasLayers.overlay, this.game_id);
+        new GameSetupTab(setupContent, this.dbConnection, this.canvasLayers.overlay, this.game_id);
         new ActionsTab(actionsContent, this.dbConnection, this.game_id);
-        new ActionLog(logSection, this.dbConnection, this.game_id);
+        new Chat(chatContent, this.dbConnection, this.game_id);
+        new ActionLog(logContent, this.dbConnection, (actionId) => this.drawFromGameState(actionId));
 
-        // Assemble layout
-        topSection.appendChild(canvasSection);
-        topSection.appendChild(logSection);
-        mainContainer.appendChild(topSection);
-        mainContainer.appendChild(uiSection);
+        this.boardView = new BoardView(this.boardElement, (zoom) => this.onZoomChange(zoom));
 
-        // Add to DOM
-        if (parent) {
-            parent.appendChild(mainContainer);
-        } else {
-            document.body.appendChild(mainContainer);
-        }
+        const layout = new AppLayout(this.boardView.element, [
+            { id: 'setup', label: 'Setup', content: setupContent },
+            { id: 'actions', label: 'Actions', content: actionsContent },
+            { id: 'chat', label: 'Chat', content: chatContent },
+            { id: 'log', label: 'Log', content: logContent },
+        ]);
+
+        // Mount the layout, then fit the board to the (now laid-out) view
+        root.appendChild(layout.element);
+        this.boardView.fit();
     }
 }

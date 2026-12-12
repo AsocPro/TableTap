@@ -1,5 +1,6 @@
 import { DbConnection } from '../module_bindings';
 import { ShapeType } from '../module_bindings/shape_type_type';
+import { boardPoint } from '../board';
 
 export class GameSetupTab {
     private container: HTMLDivElement;
@@ -347,21 +348,22 @@ export class GameSetupTab {
     private deleteListener = (e: MouseEvent | TouchEvent) => {
         if (!this.deleteMode && !this.deleteOneMode) return;
         
-        const rect = this.canvas.getBoundingClientRect();
-        let x: number;
-        let y: number;
+        // Two-finger gestures are pan/zoom, not deletes
+        if ('touches' in e && e.touches.length > 1) return;
 
+        let clientX: number;
+        let clientY: number;
         if ('touches' in e && e.touches.length > 0) {
-            const touch = e.touches[0]!;
-            x = touch.clientX - rect.left;
-            y = touch.clientY - rect.top;
+            clientX = e.touches[0]!.clientX;
+            clientY = e.touches[0]!.clientY;
         } else if (e instanceof MouseEvent) {
-            x = e.clientX - rect.left;
-            y = e.clientY - rect.top;
+            clientX = e.clientX;
+            clientY = e.clientY;
         } else {
             return;
         }
-        
+        const { x, y } = boardPoint(this.canvas, clientX, clientY);
+
         // Send coordinates to server for deletion
         this.dbConnection.reducers.deleteAtCoordinates(this.game_id, x, y);
         

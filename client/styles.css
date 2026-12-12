@@ -1,12 +1,202 @@
+html,
 body {
-    text-align: center;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
     font-family: Arial, sans-serif;
 }
 
-canvas {
-    border: 2px solid black;
-    /* background-color: #ddd; */
-    display: block;
-    margin: auto;
+body {
+    background: #fafafa;
+    /* Fixed interface: no browser pinch/double-tap zoom. Panning stays allowed and the
+       board viewport implements its own pinch zoom from raw touch events. */
+    touch-action: pan-x pan-y;
+    overscroll-behavior: none;
 }
 
+#app {
+    height: 100%;
+}
+
+/* ---------- Game selection screen ---------- */
+
+.game-select {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 16px;
+    text-align: center;
+}
+
+.game-select h1 {
+    margin: 0 0 8px;
+    font-size: clamp(22px, 6vw, 32px);
+}
+
+.game-select input {
+    width: min(320px, 100%);
+    padding: 10px;
+    font-size: 16px; /* 16px stops iOS zooming the page on focus */
+}
+
+.game-select button {
+    width: min(320px, 100%);
+    padding: 10px 16px;
+    font-size: 16px;
+    cursor: pointer;
+}
+
+/* ---------- App shell ---------- */
+
+/* Mobile first: board on top, tab bar at the bottom, sections slide up above the bar */
+.app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    width: 100%;
+    text-align: left;
+    overflow: hidden;
+    background: #e9e9e9;
+}
+
+.board-area {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+}
+
+.panel {
+    display: flex;
+    flex-direction: column-reverse; /* tab content sits above the tab bar */
+    background: #fff;
+    flex: none;
+}
+
+.tab-bar {
+    display: flex;
+    border-top: 1px solid #ddd;
+    background: #fff;
+}
+
+.tab-button {
+    flex: 1;
+    padding: 12px 4px;
+    border: none;
+    background: none;
+    font-size: 14px;
+    color: #555;
+    cursor: pointer;
+}
+
+.tab-button.active {
+    color: #3498db;
+    font-weight: 600;
+    box-shadow: inset 0 2px 0 #3498db;
+}
+
+.tab-content {
+    display: none;
+    height: min(45dvh, 420px);
+    border-top: 1px solid #ddd;
+}
+
+.app.sheet-open .tab-content {
+    display: block;
+}
+
+.pane {
+    box-sizing: border-box;
+    height: 100%;
+    padding: 12px;
+    overflow: auto;
+}
+
+.pane[hidden] {
+    display: none !important;
+}
+
+/* Desktop: board fills the left, tabs live in a side panel on the right */
+@media (min-width: 768px) {
+    .app {
+        flex-direction: row;
+    }
+
+    .panel {
+        flex-direction: column;
+        width: 340px;
+        border-left: 1px solid #ddd;
+    }
+
+    .tab-bar {
+        border-top: none;
+        border-bottom: 1px solid #ddd;
+    }
+
+    .tab-content {
+        display: block;
+        flex: 1;
+        min-height: 0;
+        height: auto;
+        border-top: none;
+    }
+}
+
+/* ---------- Board ---------- */
+
+/* Scroll container for the board. touch-action: none so one and two finger gestures reach our handlers */
+.board-viewport {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    overflow: auto;
+    touch-action: none;
+    overscroll-behavior: contain;
+}
+
+/* margin: auto centers the board when it is smaller than the view, and never clips when it is larger */
+.board {
+    position: relative;
+    flex: none;
+    margin: auto;
+    background: #f0f0f0;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.board canvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.zoom-controls {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    z-index: 10;
+    display: flex;
+    gap: 4px;
+}
+
+.zoom-controls button {
+    min-width: 36px;
+    height: 36px;
+    padding: 0 8px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    background: #fff;
+    font-size: 16px;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+/* The Fit button shows the zoom percentage; keep it narrow but readable */
+.zoom-controls button:nth-child(2) {
+    min-width: 64px;
+    font-size: 14px;
+}

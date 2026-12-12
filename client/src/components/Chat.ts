@@ -24,13 +24,11 @@ export class Chat {
         chatContainer.style.display = 'flex';
         chatContainer.style.flexDirection = 'column';
         chatContainer.style.backgroundColor = '#fff';
-        chatContainer.style.borderRadius = '4px';
-        chatContainer.style.boxShadow = '0 1px 3px rgba(0,0,0,0.1)';
 
         // Create title
         const title = document.createElement('h3');
         title.textContent = 'Chat';
-        title.style.margin = '0 0 10px 0';
+        title.style.margin = '0';
         title.style.padding = '10px';
         title.style.borderBottom = '1px solid #eee';
 
