@@ -35,26 +35,27 @@ bunx vite build      # production build
 
 There are no automated tests in this project.
 
-### Dagger pipeline (`ci/`)
+### Dagger pipeline (`ci/`) and Makefile
 
-A Dagger pipeline handles containerised builds and spins up a full local dev environment. Run from the repo root with `-m ci`, or `cd ci` first.
+The `Makefile` wraps the Dagger pipeline; the only host requirements are `dagger` and a container runtime. Run `make help` for the list.
 
 ```bash
-# First time only — generates go.mod / go.sum
-cd ci && dagger develop
-
-# Build artifacts individually
-dagger -m ci call build-server --src . export --path ./tabletap.wasm
-dagger -m ci call build-client --src . export --path ./dist
-
-# Full dev environment — SpacetimeDB on :3000, client on :8080
-dagger -m ci call dev --src . up --ports 3000:3000 --ports 8080:8080
-# then open http://localhost:8080
+make dev                    # SpacetimeDB :3000 + published module + client :8080, prints the URL
+make dev PERSIST=1          # keep game data between runs (cache volume) instead of in-memory
+make dev CLIENT_PORT=18080  # remap a host port that is already taken (DB_PORT likewise)
+make check                  # type-check the client (tsc --noEmit)
+make all                    # type-check + build client + build server (what CI should run)
+make bindings               # regenerate client/src/module_bindings, then review with git diff
+make build-client | build-server   # export ./dist or ./tabletap.wasm
 ```
 
-The `dev` service builds the WASM and client in isolated containers, then starts `spacetimedb-standalone --in-memory` (v1.12.0), auto-publishes the module, and serves the static client with `python3 -m http.server`. All data is ephemeral — the server starts clean each run.
+These are thin wrappers over `dagger -m ci call <function>`; the source directory defaults to the repo root, so no `--src .` is needed. Functions: `dev`, `build-server`, `build-client`, `check`, `all`, `bindings`.
 
-The `spacetimedb` crate resolves to v1.12.0 (latest in the `^1.0.0` range) which requires rustc ≥ 1.90. The pipeline uses `rust:latest` to satisfy this. There is no `Cargo.lock` — add one if you need reproducible builds.
+The `dev` service builds the WASM and client in isolated containers, then starts `spacetimedb-standalone` (v1.12.0, in-memory unless `--persist`), auto-publishes the module, and serves the static client with `python3 -m http.server`. The client defaults to `ws://<page host>:3000`; if you remapped `DB_PORT`, open the URL `make dev` prints (it adds `?server=localhost:<port>`). The client has no hot reload in this flow: re-run `make dev` after client edits (builds are cached, so it is quick after the first run).
+
+Builds use Dagger cache volumes (cargo registry + target, bun install cache), so only the first Rust build is slow (several minutes). The `spacetimedb` crate resolves to v1.12.0 which requires rustc ≥ 1.90, so the pipeline uses `rust:latest`. There is no `Cargo.lock` — add one for reproducible builds.
+
+Troubleshooting: if `dagger` hangs on "connecting to engine", check `podman logs dagger-engine-*`. On Linux, "failed to mount overlay" / "failed to create bridge dagger0" means the running kernel has no `overlay`/`bridge` modules (typically after a kernel upgrade without reboot) — reboot.
 
 ## Architecture
 
@@ -81,12 +82,16 @@ All shapes share the same `ShapeType` enum (Circle, Rectangle, Line, Polygon, Te
 
 | File/Dir | Purpose |
 |---|---|
-| `main.ts` | Entry point — game selector UI, instantiates `Game` |
-| `game.ts` | `Game` class — manages four stacked canvas layers, SpacetimeDB subscriptions, dirty-layer rendering loop, and the tab-based UI |
+| `main.ts` | Entry point — start screen (game id + server address, `?server=` / `?game=`), iOS gesture blocking, instantiates `Game` |
+| `game.ts` | `Game` class — manages four stacked canvas layers, SpacetimeDB subscriptions, dirty-layer rendering loop; wires the tabs into `AppLayout` and the board into `BoardView` |
+| `board.ts` | Board size constants and `boardPoint()` (client → board coordinates, zoom-proof) |
+| `components/BoardView.ts` | Scrollable, zoomable board viewport (buttons, ctrl+wheel, middle-drag, pinch); canvases re-render at zoom resolution |
+| `components/AppLayout.ts` | Full-screen layout: side panel on desktop, bottom tab bar + sheet on mobile |
 | `renderer.ts` | `Renderer` class — stateless shape drawing onto a `CanvasRenderingContext2D` |
 | `input.ts` | Mouse/touch event forwarding to the `handle_mouse_event` reducer |
 | `tabs/GameSetupTab.ts` | Add/delete units, terrain, underlays, overlays |
-| `tabs/ActionsTab.ts` | Dice roll button and chat UI |
+| `tabs/ActionsTab.ts` | Dice roll button |
+| `components/Chat.ts` | Chat UI (own tab) |
 | `components/ActionLog.ts` | Live action log sidebar |
 | `module_bindings/` | **Auto-generated** by `spacetime generate` — do not edit manually |
 

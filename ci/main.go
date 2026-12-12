@@ -1,105 +1,235 @@
-// Package main is the Dagger CI pipeline for TableTap.
+// Package main is the Dagger pipeline for TableTap: build, check and run the
+// whole stack (SpacetimeDB + published module + client) with one command.
 //
-// Available functions:
+// Functions:
 //
-//	build-server  – compile the Rust SpacetimeDB module to WASM
-//	build-client  – bundle the TypeScript/Vite client
-//	dev           – run SpacetimeDB + client web server for local testing
+//	dev        – SpacetimeDB with the module published + the client web server
+//	build-server – compile the Rust SpacetimeDB module to WASM
+//	build-client – bundle the TypeScript/Vite client
+//	check      – type-check the client (tsc --noEmit)
+//	bindings   – regenerate client/src/module_bindings from the server module
+//	all        – build-server + build-client + check (what CI should run)
 //
-// Quick start:
+// Quick start (from the repository root; `make help` lists shortcuts):
 //
-//	cd ci && dagger develop          # generate go.mod / go.sum (first time only)
-//	dagger call dev --src .. up --ports 3000:3000 --ports 8080:8080
-//	# open http://localhost:8080 in your browser
+//	dagger -m ci call dev up --ports 3000:3000 --ports 8080:8080
+//	# open http://localhost:8080
+//
+// Builds are cached (cargo registry + target dir, bun install cache), so only
+// the first run is slow.
 package main
 
 import (
+	"context"
 	"dagger/tabletap-ci/internal/dagger"
 	"fmt"
 )
 
-// SPACETIME_VERSION is the SpacetimeDB release to download into the dev
-// container. Keep in sync with the spacetimedb SDK version in server/Cargo.toml.
+// SPACETIME_VERSION is the SpacetimeDB release downloaded into the containers.
+// Keep in sync with the spacetimedb crate in server/Cargo.toml.
 const spacetimeVersion = "v1.12.0"
+
+// Ports the dev service listens on inside the container.
+const (
+	dbPort     = 3000
+	clientPort = 8080
+)
 
 // TabletapCi is the root Dagger module object.
 type TabletapCi struct{}
 
-// BuildServer compiles the Rust SpacetimeDB module to a WASM binary.
-// Returns the compiled .wasm file, ready for publishing.
-//
-//	dagger call build-server --src . export --path ./tabletap.wasm
-func (m *TabletapCi) BuildServer(
-	// Path to the repository root.
-	// +defaultPath="."
-	src *dagger.Directory,
-) *dagger.File {
+// ---------------------------------------------------------------------------
+// Shared building blocks
+// ---------------------------------------------------------------------------
+
+// withSpacetime installs the spacetimedb-cli and spacetimedb-standalone
+// binaries into the given container.
+func withSpacetime(ctr *dagger.Container) *dagger.Container {
+	url := fmt.Sprintf(
+		"https://github.com/clockworklabs/SpacetimeDB/releases/download/%s/spacetime-x86_64-unknown-linux-gnu.tar.gz",
+		spacetimeVersion,
+	)
+	return ctr.
+		WithExec([]string{"sh", "-c", fmt.Sprintf(`curl -fsSL "%s" | tar -xz -C /usr/local/bin/`, url)}).
+		WithExec([]string{"chmod", "+x", "/usr/local/bin/spacetimedb-cli", "/usr/local/bin/spacetimedb-standalone"})
+}
+
+// rustBase is a Rust toolchain with the wasm target and cargo caches mounted.
+// The target dir lives in a cache volume (CARGO_TARGET_DIR) so incremental
+// builds are fast; anything you need afterwards must be copied out of it.
+func rustBase(src *dagger.Directory) *dagger.Container {
 	return dag.Container().
 		// spacetimedb v1.12+ (resolved from ^1.0.0) requires rustc >= 1.90
 		From("rust:latest").
+		WithMountedCache("/usr/local/cargo/registry", dag.CacheVolume("tabletap-cargo-registry")).
+		WithMountedCache("/usr/local/cargo/git", dag.CacheVolume("tabletap-cargo-git")).
+		WithMountedCache("/target", dag.CacheVolume("tabletap-cargo-target")).
+		WithEnvVariable("CARGO_TARGET_DIR", "/target").
 		WithMountedDirectory("/src", src.Directory("server")).
 		WithWorkdir("/src").
-		WithExec([]string{"rustup", "target", "add", "wasm32-unknown-unknown"}).
-		WithExec([]string{
-			"cargo", "build",
-			"--target", "wasm32-unknown-unknown",
-			"--release",
-		}).
-		File("/src/target/wasm32-unknown-unknown/release/tabletap.wasm")
+		WithExec([]string{"rustup", "target", "add", "wasm32-unknown-unknown"})
+}
+
+// clientBase has the client sources with dependencies installed. Dependencies
+// are installed from package.json + bun.lock only, so editing source files
+// does not invalidate the install layer.
+func clientBase(src *dagger.Directory) *dagger.Container {
+	return dag.Container().
+		From("oven/bun:1").
+		WithMountedCache("/root/.bun/install/cache", dag.CacheVolume("tabletap-bun-cache")).
+		WithWorkdir("/app").
+		WithFile("/app/package.json", src.File("client/package.json")).
+		WithFile("/app/bun.lock", src.File("client/bun.lock")).
+		WithExec([]string{"bun", "install"}).
+		WithDirectory("/app", src.Directory("client"), dagger.ContainerWithDirectoryOpts{
+			Exclude: []string{"node_modules", "dist"},
+		})
+}
+
+// ---------------------------------------------------------------------------
+// Build / check
+// ---------------------------------------------------------------------------
+
+// BuildServer compiles the Rust SpacetimeDB module to a WASM binary.
+//
+//	dagger -m ci call build-server export --path ./tabletap.wasm
+func (m *TabletapCi) BuildServer(
+	// Repository root.
+	// +defaultPath="/"
+	// +ignore=["**/node_modules", "**/target", "**/dist", ".git"]
+	src *dagger.Directory,
+) *dagger.File {
+	return rustBase(src).
+		WithExec([]string{"sh", "-c",
+			"cargo build --target wasm32-unknown-unknown --release && " +
+				"mkdir -p /out && cp /target/wasm32-unknown-unknown/release/tabletap.wasm /out/tabletap.wasm"}).
+		File("/out/tabletap.wasm")
 }
 
 // BuildClient bundles the TypeScript/Vite client into a static dist directory.
 //
-//	dagger call build-client --src . export --path ./dist
+//	dagger -m ci call build-client export --path ./dist
 func (m *TabletapCi) BuildClient(
-	// Path to the repository root.
-	// +defaultPath="."
+	// Repository root.
+	// +defaultPath="/"
+	// +ignore=["**/node_modules", "**/target", "**/dist", ".git"]
 	src *dagger.Directory,
 ) *dagger.Directory {
-	return dag.Container().
-		From("oven/bun:1").
-		WithMountedDirectory("/app", src.Directory("client")).
-		WithWorkdir("/app").
-		WithExec([]string{"bun", "install"}).
+	return clientBase(src).
 		WithExec([]string{"bunx", "vite", "build"}).
 		Directory("/app/dist")
 }
 
-// Dev returns a service that runs:
-//   - SpacetimeDB on port 3000 (with the tabletap module already published)
-//   - A static HTTP server for the client on port 8080
+// Check type-checks the client without emitting anything. Fails on type errors.
 //
-// Tunnel both ports to localhost and open your browser:
-//
-//	dagger call dev --src . up --ports 3000:3000 --ports 8080:8080
-func (m *TabletapCi) Dev(
-	// Path to the repository root.
-	// +defaultPath="."
+//	dagger -m ci call check
+func (m *TabletapCi) Check(
+	ctx context.Context,
+	// Repository root.
+	// +defaultPath="/"
+	// +ignore=["**/node_modules", "**/target", "**/dist", ".git"]
 	src *dagger.Directory,
+) (string, error) {
+	_, err := clientBase(src).
+		WithExec([]string{"bunx", "tsc", "--noEmit"}).
+		Sync(ctx)
+	if err != nil {
+		return "", err
+	}
+	return "client type-check passed", nil
+}
+
+// All builds the server and client and type-checks the client. This is what a
+// CI job should run.
+//
+//	dagger -m ci call all
+func (m *TabletapCi) All(
+	ctx context.Context,
+	// Repository root.
+	// +defaultPath="/"
+	// +ignore=["**/node_modules", "**/target", "**/dist", ".git"]
+	src *dagger.Directory,
+) (string, error) {
+	if _, err := m.Check(ctx, src); err != nil {
+		return "", err
+	}
+	if _, err := m.BuildClient(src).Sync(ctx); err != nil {
+		return "", err
+	}
+	if _, err := m.BuildServer(src).Sync(ctx); err != nil {
+		return "", err
+	}
+	return "server build, client build and type-check all passed", nil
+}
+
+// Bindings regenerates the TypeScript bindings from the server module. Export
+// the result over the checked-in bindings, then review with `git diff`:
+//
+//	dagger -m ci call bindings export --path client/src/module_bindings
+func (m *TabletapCi) Bindings(
+	// Repository root.
+	// +defaultPath="/"
+	// +ignore=["**/node_modules", "**/target", "**/dist", ".git"]
+	src *dagger.Directory,
+) *dagger.Directory {
+	return withSpacetime(rustBase(src)).
+		WithExec([]string{
+			"spacetimedb-cli", "generate",
+			"--lang", "typescript",
+			"--out-dir", "/out",
+			"--project-path", "/src",
+		}).
+		Directory("/out")
+}
+
+// ---------------------------------------------------------------------------
+// Dev environment
+// ---------------------------------------------------------------------------
+
+// Dev runs the whole stack in one container:
+//   - SpacetimeDB on :3000 with the tabletap module already published
+//   - the built client served on :8080
+//
+// Tunnel both ports to the host and open the browser:
+//
+//	dagger -m ci call dev up --ports 3000:3000 --ports 8080:8080
+//
+// If a host port is taken, change the left side (e.g. --ports 18080:8080) and
+// pass ?server=localhost:<db port> to the page if you moved the database port.
+func (m *TabletapCi) Dev(
+	// Repository root.
+	// +defaultPath="/"
+	// +ignore=["**/node_modules", "**/target", "**/dist", ".git"]
+	src *dagger.Directory,
+	// Keep game data between runs (stored in a cache volume) instead of
+	// starting from an empty in-memory database every time.
+	// +optional
+	persist bool,
 ) *dagger.Service {
 	wasm := m.BuildServer(src)
 	dist := m.BuildClient(src)
 
-	// Download URL for the spacetime binaries.
-	// The archive contains: spacetimedb-cli (client tool) and spacetimedb-standalone (server).
-	downloadURL := fmt.Sprintf(
-		"https://github.com/clockworklabs/SpacetimeDB/releases/download/%s/spacetime-x86_64-unknown-linux-gnu.tar.gz",
-		spacetimeVersion,
-	)
+	storage := "--in-memory"
+	publishData := "--delete-data=always"
+	if persist {
+		storage = ""
+		// Only wipe the data if the new module schema conflicts with the old.
+		publishData = "--delete-data=on-conflict"
+	}
 
-	startupScript := `#!/bin/sh
+	startupScript := fmt.Sprintf(`#!/bin/sh
 set -e
 
 echo "[tabletap] generating JWT keys (PKCS#8 EC P-256)..."
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out /tmp/jwt_private.pem
 openssl pkey -in /tmp/jwt_private.pem -pubout -out /tmp/jwt_public.pem
 
-echo "[tabletap] starting SpacetimeDB (--in-memory, port 3000)..."
-mkdir -p /tmp/stdb
+echo "[tabletap] starting SpacetimeDB (port %[1]d)..."
+mkdir -p /data/stdb
 /usr/local/bin/spacetimedb-standalone start \
-    --listen-addr 0.0.0.0:3000 \
-    --data-dir /tmp/stdb \
-    --in-memory \
+    --listen-addr 0.0.0.0:%[1]d \
+    --data-dir /data/stdb \
+    %[3]s \
     --non-interactive \
     --jwt-priv-key-path /tmp/jwt_private.pem \
     --jwt-pub-key-path /tmp/jwt_public.pem &
@@ -107,7 +237,7 @@ STDB_PID=$!
 
 echo "[tabletap] waiting for SpacetimeDB..."
 attempts=0
-until /usr/local/bin/spacetimedb-cli server ping http://localhost:3000 >/dev/null 2>&1; do
+until /usr/local/bin/spacetimedb-cli server ping http://localhost:%[1]d >/dev/null 2>&1; do
     attempts=$((attempts + 1))
     [ "$attempts" -lt 60 ] || { echo "[tabletap] ERROR: SpacetimeDB did not become ready"; exit 1; }
     sleep 1
@@ -117,46 +247,40 @@ echo "[tabletap] SpacetimeDB ready."
 echo "[tabletap] publishing tabletap module..."
 /usr/local/bin/spacetimedb-cli publish \
     --bin-path /module.wasm \
-    --server http://localhost:3000 \
-    --delete-data=always \
+    --server http://localhost:%[1]d \
+    %[4]s \
     --yes \
     tabletap
 echo "[tabletap] module published."
 
-echo "[tabletap] serving client on :8080..."
-python3 -m http.server 8080 --directory /client &
+echo "[tabletap] serving client on :%[2]d..."
+python3 -m http.server %[2]d --directory /client &
 
-printf '\n  SpacetimeDB  ws://localhost:3000\n  Client UI    http://localhost:8080\n\n'
+printf '\n  SpacetimeDB  ws://localhost:%[1]d\n  Client UI    http://localhost:%[2]d\n\n'
 wait $STDB_PID
-`
+`, dbPort, clientPort, storage, publishData)
 
-	return dag.Container().
-		From("debian:bookworm-slim").
-		// Install curl for downloading binaries and python3 for the HTTP server
-		WithExec([]string{"apt-get", "update", "-qq"}).
-		WithExec([]string{
-			"apt-get", "install", "-y", "--no-install-recommends",
-			"ca-certificates", "curl", "openssl", "python3",
-		}).
-		WithExec([]string{"apt-get", "clean"}).
-		// Download and install the spacetimedb binaries
-		WithExec([]string{"sh", "-c", fmt.Sprintf(
-			`curl -fsSL "%s" | tar -xz -C /usr/local/bin/`,
-			downloadURL,
-		)}).
-		WithExec([]string{"chmod", "+x",
-			"/usr/local/bin/spacetimedb-cli",
-			"/usr/local/bin/spacetimedb-standalone",
-		}).
-		// Place the pre-built server WASM
+	ctr := withSpacetime(
+		dag.Container().
+			From("debian:bookworm-slim").
+			WithExec([]string{"apt-get", "update", "-qq"}).
+			WithExec([]string{
+				"apt-get", "install", "-y", "--no-install-recommends",
+				"ca-certificates", "curl", "openssl", "python3",
+			}).
+			WithExec([]string{"apt-get", "clean"}),
+	)
+
+	if persist {
+		ctr = ctr.WithMountedCache("/data", dag.CacheVolume("tabletap-stdb-data"))
+	}
+
+	return ctr.
 		WithFile("/module.wasm", wasm).
-		// Place the pre-built client bundle
 		WithDirectory("/client", dist).
-		// Write and arm the startup script
-		WithNewFile("/start.sh", startupScript).
-		WithExec([]string{"chmod", "+x", "/start.sh"}).
-		WithExposedPort(3000).
-		WithExposedPort(8080).
+		WithNewFile("/start.sh", startupScript, dagger.ContainerWithNewFileOpts{Permissions: 0o755}).
+		WithExposedPort(dbPort).
+		WithExposedPort(clientPort).
 		WithEntrypoint([]string{"/start.sh"}).
-		AsService()
+		AsService(dagger.ContainerAsServiceOpts{UseEntrypoint: true})
 }
