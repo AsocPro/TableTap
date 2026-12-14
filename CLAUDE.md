@@ -110,32 +110,33 @@ All shapes share the same `ShapeType` enum (Circle, Rectangle, Line, Polygon, Te
 | File/Dir | Purpose |
 |---|---|
 | `main.ts` | Entry point — start screen (player name/color in localStorage, server address, games list with ruleset label + enforcement and Join, Create game with a ruleset select; `?server=` / `?game=`), Leave game (back to the start screen, clears `?game`), reconnect handling (rejoin after the SDK reconnects; new connection + fresh `Game` if it gives up), iOS gesture blocking, hands the joined connection to `Game` |
-| `net.ts` | Adapter for docs/STEP2_PLAYERS_CONTRACT.md and docs/STEP3_ENGINE_CONTRACT.md: connection (SDK automatic reconnect) + saved auth token, `games`/`player`/`cursor`/`ruleset_info`/`override_request` rows, `create_game`/`join_game`/`leave_game`/`pointer`/`set_enforcement`/`request_override`/`resolve_override`/`cancel_override`. Only module touching those tables/reducers |
-| `game.ts` | `Game` class — manages four stacked canvas layers plus the cursor layer, per-game SpacetimeDB subscriptions, dirty-layer rendering loop; wires the tabs into `AppLayout` and the board into `BoardView`; owner-only Clear All; connection-status line and override banners above the board |
+| `net.ts` | Adapter for docs/STEP2_PLAYERS_CONTRACT.md and docs/STEP3_ENGINE_CONTRACT.md: connection (SDK automatic reconnect) + saved auth token, `games` (incl. `boardSize`/`boardBackground`)/`player`/`cursor`/`ruleset_info`/`override_request` rows, `create_game`/`join_game`/`leave_game`/`pointer`/`set_enforcement`/`request_override`/`resolve_override`/`cancel_override`. Only module touching those tables/reducers |
+| `game.ts` | `Game` class — one canvas per `layer` row plus the cursor layer, per-game SpacetimeDB subscriptions, dirty-layer rendering loop, snapshot history view, board size/background from `games`; wires the tabs into `AppLayout` and the board into `BoardView`; owner-only Clear All; connection-status line and override banners above the board |
 | `components/OverrideBanner.ts` | Banners from `override_request` rows: own Draft (Request override with a note / Dismiss), own Pending (Cancel), others' Pending (Approve / Reject) |
-| `board.ts` | Board size constants and `boardPoint()` (client → board coordinates, zoom-proof) |
-| `components/BoardView.ts` | Scrollable, zoomable board viewport (buttons, ctrl+wheel, middle-drag, pinch); canvases re-render at zoom resolution |
+| `scene.ts` | Mirror of `layer`, `scene_shape`, `my_ui_shape`, `snapshot`, `snapshot_shape` for one game, grouped by `layer_id`. Only module touching those tables |
+| `board.ts` | `BoardSize` and `boardPoint(canvas, x, y, size)` (client → board coordinates, zoom-proof; size from the `games` row) |
+| `components/BoardView.ts` | Scrollable, zoomable board viewport (buttons, ctrl+wheel, middle-drag, pinch); canvases re-render at zoom resolution; `setBoardSize(w, h)` refits |
 | `components/AppLayout.ts` | Full-screen layout: side panel on desktop, bottom tab bar + sheet on mobile |
-| `renderer.ts` | `Renderer` class — stateless shape drawing onto a `CanvasRenderingContext2D` |
+| `renderer.ts` | `drawShape(ctx, s)` over a structural `ShapeRow` (scene/ui/snapshot shape rows); no game-specific style logic |
 | `input.ts` | Pointer Events → `pointer` reducer (Down/Move/Up/Cancel); moves coalesced to one per frame, flushed before Down/Up, sent while idle; Cancel on pointercancel/blur/hidden |
-| `components/CursorLayer.ts` | Top canvas drawing other connections' `cursor` rows (arrow, name, hover ring), smoothed cosmetically |
+| `components/CursorLayer.ts` | Top canvas (also the board's input surface) drawing other connections' `cursor` rows (arrow, name, ring around the `hover_shape` scene shape), smoothed cosmetically |
 | `tabs/PlayersTab.ts` | "Ruleset: … · Rules: …" header (owner: enforcement select), Leave game button, players list: swatch, name, online dot, owner badge |
-| `tabs/GameSetupTab.ts` | Add/delete units, terrain, underlays, overlays |
+| `tabs/GameSetupTab.ts` | Add/delete units, terrain, underlays, overlays (typed None reducers, until step 5) |
 | `tabs/ActionsTab.ts` | Dice roll button |
 | `components/Chat.ts` | Chat UI (own tab) |
-| `components/ActionLog.ts` | Live action log sidebar |
+| `components/ActionLog.ts` | Live action log sidebar; entries with an existing `snapshot_id` are clickable |
 | `reducerErrors.ts` | `logReducerError` — catch handler for fire-and-forget reducer calls (2.x reducer calls return Promises) |
 | `module_bindings/` | **Auto-generated** by `spacetime generate` — do not edit manually. Row/enum types live in `module_bindings/types.ts` |
 
 ### Rendering pipeline
 
-`Game` maintains four overlapping `<canvas>` elements (z-index 1–4): terrain → underlay → units → overlay, plus the cursor layer (z-index 5, `pointer-events: none`, drawn by `CursorLayer`). Each shape layer has an independent dirty flag. When a SpacetimeDB table update fires its callback, the relevant layer is marked dirty and a `requestAnimationFrame` is scheduled. Only dirty layers are redrawn.
+The client renders only `layer`, `scene_shape`, `my_ui_shape`, `snapshot_shape` and `cursor` (docs/STEP4_SCENE_CONTRACT.md). `Game` keeps one overlapping `<canvas>` per `layer` row, created/removed as rows arrive and ordered in the DOM by (`layer.z`, id), plus the cursor canvas last (drawn by `CursorLayer`, and the element that receives board input). Each layer has an independent dirty flag; `scene.ts` marks a layer dirty when one of its `scene_shape`/`my_ui_shape` rows changes and a `requestAnimationFrame` redraws only dirty layers: the layer's scene shapes, then its ui shapes, each sorted by (z, id), through `drawShape`.
 
-Clicking an entry in the action log calls `drawFromGameState(actionId)`, which replaces the live render with the `GameState` snapshot stored inside that `Action` row. While a historical state is displayed, presses (pointer Down) are not sent; moves still are, so the cursor stays live.
+Clicking a log entry whose `snapshot_id` names an existing `snapshot` calls `showSnapshot(id)`, which draws that snapshot's `snapshot_shape` rows per layer (no ui shapes) instead of the live board until Reset View. While a snapshot is displayed, presses (pointer Down) are not sent; moves still are, so the cursor stays live.
 
 ### Multi-game support
 
-Every table row carries a `game_id: u64`. The client subscribes with per-game SQL filters (`SELECT * FROM unit WHERE game_id = N`), so multiple game instances can coexist in the same SpacetimeDB module without interfering.
+Every table row carries a `game_id: u64`. The client subscribes with per-game SQL filters (`SELECT * FROM scene_shape WHERE game_id = N`, also for the `my_ui_shape` view), so multiple game instances can coexist in the same SpacetimeDB module without interfering.
 
 ## Design docs (read before server/client changes)
 
