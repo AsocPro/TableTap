@@ -24,6 +24,14 @@ export const Action = __t.object("Action", {
 });
 export type Action = __Infer<typeof Action>;
 
+// The tagged union or sum type for the algebraic type `Audience`.
+export const Audience = __t.enum("Audience", {
+  All: __t.unit(),
+  Owner: __t.unit(),
+  One: __t.unit(),
+});
+export type Audience = __Infer<typeof Audience>;
+
 export const Connection = __t.object("Connection", {
   connectionId: __t.connectionId(),
   identity: __t.identity(),
@@ -96,6 +104,57 @@ export const Layer = __t.object("Layer", {
 });
 export type Layer = __Infer<typeof Layer>;
 
+export const LogEntry = __t.object("LogEntry", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  at: __t.timestamp(),
+  actor: __t.option(__t.identity()),
+  get kind() {
+    return LogKind;
+  },
+  text: __t.string(),
+  snapshotId: __t.option(__t.u64()),
+});
+export type LogEntry = __Infer<typeof LogEntry>;
+
+// The tagged union or sum type for the algebraic type `LogKind`.
+export const LogKind = __t.enum("LogKind", {
+  Chat: __t.unit(),
+  Roll: __t.unit(),
+  Action: __t.unit(),
+  System: __t.unit(),
+  Warning: __t.unit(),
+  Override: __t.unit(),
+});
+export type LogKind = __Infer<typeof LogKind>;
+
+export const MyWidget = __t.object("MyWidget", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  panelId: __t.u64(),
+  order: __t.i32(),
+  get kind() {
+    return WidgetKind;
+  },
+  label: __t.string(),
+  actionId: __t.string(),
+  argsJson: __t.string(),
+  fieldsJson: __t.string(),
+  text: __t.string(),
+  enabled: __t.bool(),
+  confirm: __t.string(),
+  get style() {
+    return WidgetStyle;
+  },
+  tool: __t.string(),
+  get audience() {
+    return Audience;
+  },
+  viewer: __t.option(__t.identity()),
+  active: __t.bool(),
+});
+export type MyWidget = __Infer<typeof MyWidget>;
+
 export const Overlay = __t.object("Overlay", {
   id: __t.u64(),
   gameId: __t.u64(),
@@ -138,6 +197,19 @@ export const OverrideStatus = __t.enum("OverrideStatus", {
 });
 export type OverrideStatus = __Infer<typeof OverrideStatus>;
 
+export const Panel = __t.object("Panel", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  key: __t.string(),
+  label: __t.string(),
+  order: __t.i32(),
+  get audience() {
+    return Audience;
+  },
+  viewer: __t.option(__t.identity()),
+});
+export type Panel = __Infer<typeof Panel>;
+
 export const Player = __t.object("Player", {
   id: __t.u64(),
   gameId: __t.u64(),
@@ -146,6 +218,7 @@ export const Player = __t.object("Player", {
   color: __t.string(),
   online: __t.bool(),
   joinedAt: __t.timestamp(),
+  tool: __t.string(),
 });
 export type Player = __Infer<typeof Player>;
 
@@ -352,4 +425,47 @@ export const Unit = __t.object("Unit", {
   },
 });
 export type Unit = __Infer<typeof Unit>;
+
+export const Widget = __t.object("Widget", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  panelId: __t.u64(),
+  order: __t.i32(),
+  get kind() {
+    return WidgetKind;
+  },
+  label: __t.string(),
+  actionId: __t.string(),
+  argsJson: __t.string(),
+  fieldsJson: __t.string(),
+  text: __t.string(),
+  enabled: __t.bool(),
+  confirm: __t.string(),
+  get style() {
+    return WidgetStyle;
+  },
+  tool: __t.string(),
+  get audience() {
+    return Audience;
+  },
+  viewer: __t.option(__t.identity()),
+});
+export type Widget = __Infer<typeof Widget>;
+
+// The tagged union or sum type for the algebraic type `WidgetKind`.
+export const WidgetKind = __t.enum("WidgetKind", {
+  Button: __t.unit(),
+  Toggle: __t.unit(),
+  Form: __t.unit(),
+  Text: __t.unit(),
+});
+export type WidgetKind = __Infer<typeof WidgetKind>;
+
+// The tagged union or sum type for the algebraic type `WidgetStyle`.
+export const WidgetStyle = __t.enum("WidgetStyle", {
+  Default: __t.unit(),
+  Primary: __t.unit(),
+  Danger: __t.unit(),
+});
+export type WidgetStyle = __Infer<typeof WidgetStyle>;
 

@@ -1,22 +1,26 @@
-//! The None ruleset's typed reducers (canonical names and behaviour unchanged from step 2).
+//! The None ruleset's actions (`on_invoke`: `none.add`, `none.tool`, `none.clear`, `none.roll`,
+//! `none.delete`) and, until step 5 phase C, its typed reducers (canonical names and behaviour
+//! unchanged from step 2), which share the same helpers.
 //!
-//! Each one also checks `game.ruleset == RulesetKind::None`. Single-object deletes pass through
-//! the enforcement gate as a `none.delete` proposal.
+//! Each typed reducer also checks `game.ruleset == RulesetKind::None`. Single-object deletes
+//! pass through the enforcement gate as a `none.delete` proposal.
 
 use serde::{Deserialize, Serialize};
 use spacetimedb::rand::Rng;
-use spacetimedb::{ConnectionId, ReducerContext, Table};
+use spacetimedb::{ConnectionId, ReducerContext};
 
 use super::drag::release_unit;
 use super::project;
 use super::shapes::{is_border_wall, validate_shape};
 use super::tables::*;
 use crate::engine::auth::{require_finite, require_owner, require_player};
+use crate::engine::chat::log_action_with_snapshot;
 use crate::engine::enforce::gate;
 use crate::engine::geometry::find_item_at_point;
 use crate::engine::scene::{clear_ui, take_snapshot};
 use crate::engine::tables::*;
 use crate::engine::types::{Gate, Proposal, RulesetKind};
+use crate::engine::ui::reset_tools;
 
 /// The action id of a single-object delete.
 pub const DELETE_ACTION: &str = "none.delete";
@@ -84,7 +88,7 @@ pub fn apply_delete(ctx: &ReducerContext, game_id: u64, layer: &str, id: u64) ->
 
 /// Checks the row, builds the `none.delete` proposal, passes it through the gate, and deletes on
 /// Proceed. On Stopped (Strict, denied) nothing is deleted and the Draft commits.
-fn gated_delete(ctx: &ReducerContext, game: &Game, player: &Player, layer: &str, id: u64) -> Result<(), String> {
+pub fn gated_delete(ctx: &ReducerContext, game: &Game, player: &Player, layer: &str, id: u64) -> Result<(), String> {
     if !delete_target_exists(ctx, game.id, layer, id) {
         return Err(not_found(layer, id, game.id));
     }
@@ -100,36 +104,50 @@ fn gated_delete(ctx: &ReducerContext, game: &Game, player: &Player, layer: &str,
     }
 }
 
+/// Validates and inserts one shape into a None layer (`unit`, `terrain`, `underlay`, `overlay`).
+/// `traversable` is used for terrain only.
+pub fn add_shape(
+    ctx: &ReducerContext,
+    game_id: u64,
+    layer: &str,
+    shape_type: ShapeType,
+    size: Vec<u32>,
+    color: String,
+    position: Vec<Position>,
+    traversable: bool,
+) -> Result<(), String> {
+    validate_shape(&shape_type, &size, &position)?;
+    match layer {
+        "unit" => project::insert_unit(ctx, Unit { id: 0, game_id, shape_type, size, color, position }).map(|_| ()),
+        "terrain" => project::insert_terrain(ctx, Terrain { id: 0, game_id, shape_type, size, color, position, traversable }).map(|_| ()),
+        "underlay" => project::insert_underlay(ctx, Underlay { id: 0, game_id, shape_type, size, color, position }).map(|_| ()),
+        "overlay" => project::insert_overlay(ctx, Overlay { id: 0, game_id, shape_type, size, color, position }).map(|_| ()),
+        other => Err(format!("Unknown layer {:?}", other)),
+    }
+}
+
 #[spacetimedb::reducer]
 pub fn add_unit(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, size: Vec<u32>, color: String, position: Vec<Position>) -> Result<(), String> {
     require_none_player(ctx, game_id)?;
-    validate_shape(&shape_type, &size, &position)?;
-    project::insert_unit(ctx, Unit { id: 0, game_id, shape_type, size, color, position })?;
-    Ok(())
+    add_shape(ctx, game_id, "unit", shape_type, size, color, position, false)
 }
 
 #[spacetimedb::reducer]
 pub fn add_terrain(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, size: Vec<u32>, color: String, position: Vec<Position>, traversable: bool) -> Result<(), String> {
     require_none_player(ctx, game_id)?;
-    validate_shape(&shape_type, &size, &position)?;
-    project::insert_terrain(ctx, Terrain { id: 0, game_id, shape_type, size, color, position, traversable })?;
-    Ok(())
+    add_shape(ctx, game_id, "terrain", shape_type, size, color, position, traversable)
 }
 
 #[spacetimedb::reducer]
 pub fn add_underlay(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, size: Vec<u32>, color: String, position: Vec<Position>) -> Result<(), String> {
     require_none_player(ctx, game_id)?;
-    validate_shape(&shape_type, &size, &position)?;
-    project::insert_underlay(ctx, Underlay { id: 0, game_id, shape_type, size, color, position })?;
-    Ok(())
+    add_shape(ctx, game_id, "underlay", shape_type, size, color, position, false)
 }
 
 #[spacetimedb::reducer]
 pub fn add_overlay(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, size: Vec<u32>, color: String, position: Vec<Position>) -> Result<(), String> {
     require_none_player(ctx, game_id)?;
-    validate_shape(&shape_type, &size, &position)?;
-    project::insert_overlay(ctx, Overlay { id: 0, game_id, shape_type, size, color, position })?;
-    Ok(())
+    add_shape(ctx, game_id, "overlay", shape_type, size, color, position, false)
 }
 
 #[spacetimedb::reducer]
@@ -165,9 +183,16 @@ pub fn delete_overlay(ctx: &ReducerContext, game_id: u64, overlay_id: u64) -> Re
 pub fn delete_at_coordinates(ctx: &ReducerContext, game_id: u64, x: f32, y: f32) -> Result<(), String> {
     let (game, player) = require_none_player(ctx, game_id)?;
     require_finite(x, y)?;
+    delete_at(ctx, &game, &player, x, y)
+}
+
+/// The delete tools' and `delete_at_coordinates`' target: the topmost unit at the point (rapier
+/// point query, highest id), or else non-wall terrain there, deleted through `gated_delete`.
+pub fn delete_at(ctx: &ReducerContext, game: &Game, player: &Player, x: f32, y: f32) -> Result<(), String> {
+    let game_id = game.id;
     let units: Vec<Unit> = ctx.db.unit().game_id().filter(&game_id).collect();
     if let Some(unit_id) = find_item_at_point(&units, x, y) {
-        return gated_delete(ctx, &game, &player, "unit", unit_id);
+        return gated_delete(ctx, game, player, "unit", unit_id);
     }
     let terrains: Vec<Terrain> = ctx
         .db
@@ -177,18 +202,24 @@ pub fn delete_at_coordinates(ctx: &ReducerContext, game_id: u64, x: f32, y: f32)
         .filter(|t| !is_border_wall(t))
         .collect();
     if let Some(terrain_id) = find_item_at_point(&terrains, x, y) {
-        return gated_delete(ctx, &game, &player, "terrain", terrain_id);
+        return gated_delete(ctx, game, player, "terrain", terrain_id);
     }
     Ok(())
 }
 
-/// Clears the board of one game: units, terrain, underlays, overlays, drag state and drag boxes
-/// (all of the game's ui shapes). The border walls, the action log and snapshots stay. Game
-/// owner only; not gated.
+/// Clears the board of one game. Game owner only; not gated.
 #[spacetimedb::reducer]
 pub fn delete_all(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
     let game = require_owner(ctx, game_id)?;
     require_none_game(&game)?;
+    clear_board(ctx, game_id);
+    Ok(())
+}
+
+/// Clears the board: units, terrain, underlays, overlays, drag state, drag boxes (all of the
+/// game's ui shapes) and every player's tool. The border walls, the log and snapshots stay.
+pub fn clear_board(ctx: &ReducerContext, game_id: u64) {
+    reset_tools(ctx, game_id);
     let drags: Vec<ConnectionId> = ctx.db.pointer_drag().game_id().filter(&game_id).map(|d| d.connection_id).collect();
     for connection_id in drags {
         ctx.db.pointer_drag().connection_id().delete(connection_id);
@@ -217,25 +248,20 @@ pub fn delete_all(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
     for id in overlays {
         project::delete_overlay(ctx, game_id, id);
     }
-    Ok(())
 }
 
 /// Rolls a d6 and logs it with a scene snapshot (`take_snapshot`, at most 100 per game) for
-/// history replay. `game_state` is no longer written.
+/// history replay, as a `log_entry` (Roll) plus the legacy `action` row (until phase C).
 #[spacetimedb::reducer]
 pub fn roll_dice(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
     require_none_player(ctx, game_id)?;
+    roll(ctx, game_id);
+    Ok(())
+}
+
+/// Rolls a d6 and logs it as Roll with a fresh snapshot (shared by `roll_dice` and `none.roll`).
+pub fn roll(ctx: &ReducerContext, game_id: u64) {
     let dice_value = ctx.rng().gen_range(1..=6);
     let snapshot_id = take_snapshot(ctx, game_id);
-    ctx.db.action().insert(Action {
-        id: 0,
-        game_id,
-        timestamp: ctx.timestamp,
-        action_type: "DICE_ROLL".to_string(),
-        description: format!("🎲 Dice Roll: {}", dice_value),
-        actor: Some(ctx.sender()),
-        game_state: None,
-        snapshot_id,
-    });
-    Ok(())
+    log_action_with_snapshot(ctx, game_id, "DICE_ROLL", format!("🎲 Dice Roll: {}", dice_value), snapshot_id);
 }

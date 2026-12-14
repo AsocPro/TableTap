@@ -18,4 +18,5 @@ export default __t.row({
   color: __t.string(),
   online: __t.bool(),
   joinedAt: __t.timestamp().name("joined_at"),
+  tool: __t.string(),
 });

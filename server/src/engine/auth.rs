@@ -95,6 +95,7 @@ pub fn upsert_player(ctx: &ReducerContext, game_id: u64, player_name: &str, colo
                 color,
                 online: true,
                 joined_at: ctx.timestamp,
+                tool: String::new(),
             }),
             true,
         )),
@@ -105,5 +106,14 @@ pub fn set_online(ctx: &ReducerContext, identity: Identity, online: bool) {
     let rows: Vec<Player> = ctx.db.player().identity().filter(&identity).filter(|p| p.online != online).collect();
     for p in rows {
         ctx.db.player().id().update(Player { online, ..p });
+    }
+}
+
+/// The identity's last connection closed: every one of its players goes offline and drops its
+/// tool (one write per changed row).
+pub fn go_offline(ctx: &ReducerContext, identity: Identity) {
+    let rows: Vec<Player> = ctx.db.player().identity().filter(&identity).filter(|p| p.online || !p.tool.is_empty()).collect();
+    for p in rows {
+        ctx.db.player().id().update(Player { online: false, tool: String::new(), ..p });
     }
 }

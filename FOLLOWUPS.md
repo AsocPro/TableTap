@@ -98,3 +98,15 @@ Nothing here blocks new feature work.
 - A game migrated from step 3 has no `layer` rows until someone calls `join_game` (the client always does on entry). A game nobody joins shows nothing in a scene-only client.
 - `action.snapshot_id` of a roll whose snapshot was pruned (101st roll) points at a missing `snapshot`; the client treats it as not clickable (`ActionLog` greys the entry when the snapshot is gone). `action` rows themselves are still not pruned (#7).
 - The drag box is per identity (the view filters by sender), so two tabs of the same identity both see a box while one of them drags.
+
+## Server follow-ups from `step5-server`
+
+### 17. Phase C still to do (after the step-5 client uses `invoke` and `log_entry`)
+- Remove the typed None reducers (`add_unit/terrain/underlay/overlay`, `delete_unit/terrain/underlay/overlay`, `delete_at_coordinates`, `delete_all`, `roll_dice`), make `action` private, and stop writing it (`engine::chat::log_action[_with_snapshot]` → `engine::log::log` with a `LogKind`). That publish must also disconnect clients (BEST_PRACTICES: public → private does not disconnect on its own); removing reducers alone does not, so pair it with a disconnecting change or restart the clients. Bindings lose the 11 reducers, `action`, and `ShapeType`/`Position`/`GameState` only if nothing public still references them.
+
+### 18. Step-5 server details to revisit
+- The step-4 → step-5 upgrade over persisted data (appended `player.tool`, new tables, `rebuild_ui` on the first `join_game`) was not run against a live persisted database; only fresh `make dev` databases were tested.
+- `player.tool` is per (identity, game), so two tabs of one identity share the tool (same as the drag box). It resets only when the identity's *last* connection closes.
+- `Owner` widgets need the owner to also have a `player` row to show up in `my_widget` (seeded games 1 and 2 are owned by the module identity, so nobody sees their Clear All).
+- `my_widget` is recomputed for a subscriber whenever its `player` row changes (e.g. `online`, `tool`, renames); cheap at the current sizes (6 widgets).
+- `log()` scans the game's `log_entry` rows on every write to enforce the 500 cap (bounded at 501 rows).

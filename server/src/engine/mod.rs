@@ -6,13 +6,16 @@
 pub mod auth;
 pub mod chat;
 pub mod enforce;
+pub mod form;
 pub mod geometry;
 pub mod input;
 pub mod lobby;
+pub mod log;
 pub mod ruleset;
 pub mod scene;
 pub mod tables;
 pub mod types;
+pub mod ui;
 
 /// Board size and background a new game gets (`games.board_w`/`board_h`/`background`, step 4).
 /// Engine code reads the size from the `games` row; no UI changes it yet.
