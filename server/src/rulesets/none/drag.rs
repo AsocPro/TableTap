@@ -2,11 +2,10 @@
 
 use spacetimedb::{ConnectionId, Identity, ReducerContext, Table};
 
-use super::shapes::shape_with_iso;
+use super::shapes::{shape_with_iso, BOARD_HEIGHT, BOARD_WIDTH};
 use super::tables::*;
 use crate::engine::geometry::{collides_with_any, find_item_at_point};
 use crate::engine::types::PointerKind;
-use crate::engine::{BOARD_HEIGHT, BOARD_WIDTH};
 
 /// Down grabs the unit under the pointer for this connection (Err if another pointer holds it);
 /// Move drags this connection's unit to `pointer - grab_offset`, clamped to the board, unless it

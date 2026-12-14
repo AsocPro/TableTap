@@ -20,6 +20,7 @@ export const Action = __t.object("Action", {
     return __t.option(GameState);
   },
   actor: __t.option(__t.identity()),
+  snapshotId: __t.u64(),
 });
 export type Action = __Infer<typeof Action>;
 
@@ -39,6 +40,7 @@ export const Cursor = __t.object("Cursor", {
   pressed: __t.bool(),
   hoverUnit: __t.option(__t.u64()),
   updatedAt: __t.timestamp(),
+  hoverShape: __t.option(__t.u64()),
 });
 export type Cursor = __Infer<typeof Cursor>;
 
@@ -62,6 +64,9 @@ export const Game = __t.object("Game", {
   get enforcement() {
     return EnforcementMode;
   },
+  boardW: __t.f32(),
+  boardH: __t.f32(),
+  background: __t.string(),
 });
 export type Game = __Infer<typeof Game>;
 
@@ -81,6 +86,15 @@ export const GameState = __t.object("GameState", {
   gameId: __t.u64(),
 });
 export type GameState = __Infer<typeof GameState>;
+
+export const Layer = __t.object("Layer", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  key: __t.string(),
+  label: __t.string(),
+  z: __t.i32(),
+});
+export type Layer = __Infer<typeof Layer>;
 
 export const Overlay = __t.object("Overlay", {
   id: __t.u64(),
@@ -135,6 +149,12 @@ export const Player = __t.object("Player", {
 });
 export type Player = __Infer<typeof Player>;
 
+export const Point2 = __t.object("Point2", {
+  x: __t.f32(),
+  y: __t.f32(),
+});
+export type Point2 = __Infer<typeof Point2>;
+
 export const PointerDrag = __t.object("PointerDrag", {
   connectionId: __t.connectionId(),
   unitId: __t.u64(),
@@ -177,6 +197,44 @@ export const RulesetKind = __t.enum("RulesetKind", {
 });
 export type RulesetKind = __Infer<typeof RulesetKind>;
 
+export const SceneShape = __t.object("SceneShape", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  layerId: __t.u64(),
+  z: __t.i32(),
+  get kind() {
+    return ShapeKind;
+  },
+  x: __t.f32(),
+  y: __t.f32(),
+  rotation: __t.f32(),
+  scale: __t.f32(),
+  get points() {
+    return __t.array(Point2);
+  },
+  w: __t.f32(),
+  h: __t.f32(),
+  fill: __t.string(),
+  stroke: __t.string(),
+  strokeWidth: __t.f32(),
+  opacity: __t.f32(),
+  text: __t.string(),
+  font: __t.string(),
+  entity: __t.u64(),
+  hittable: __t.bool(),
+});
+export type SceneShape = __Infer<typeof SceneShape>;
+
+// The tagged union or sum type for the algebraic type `ShapeKind`.
+export const ShapeKind = __t.enum("ShapeKind", {
+  Circle: __t.unit(),
+  Rectangle: __t.unit(),
+  Line: __t.unit(),
+  Polygon: __t.unit(),
+  Text: __t.unit(),
+});
+export type ShapeKind = __Infer<typeof ShapeKind>;
+
 // The tagged union or sum type for the algebraic type `ShapeType`.
 export const ShapeType = __t.enum("ShapeType", {
   Circle: __t.unit(),
@@ -186,6 +244,42 @@ export const ShapeType = __t.enum("ShapeType", {
   Text: __t.unit(),
 });
 export type ShapeType = __Infer<typeof ShapeType>;
+
+export const Snapshot = __t.object("Snapshot", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  takenAt: __t.timestamp(),
+});
+export type Snapshot = __Infer<typeof Snapshot>;
+
+export const SnapshotShape = __t.object("SnapshotShape", {
+  id: __t.u64(),
+  snapshotId: __t.u64(),
+  gameId: __t.u64(),
+  layerId: __t.u64(),
+  z: __t.i32(),
+  get kind() {
+    return ShapeKind;
+  },
+  x: __t.f32(),
+  y: __t.f32(),
+  rotation: __t.f32(),
+  scale: __t.f32(),
+  get points() {
+    return __t.array(Point2);
+  },
+  w: __t.f32(),
+  h: __t.f32(),
+  fill: __t.string(),
+  stroke: __t.string(),
+  strokeWidth: __t.f32(),
+  opacity: __t.f32(),
+  text: __t.string(),
+  font: __t.string(),
+  entity: __t.u64(),
+  hittable: __t.bool(),
+});
+export type SnapshotShape = __Infer<typeof SnapshotShape>;
 
 export const Terrain = __t.object("Terrain", {
   id: __t.u64(),
@@ -201,6 +295,35 @@ export const Terrain = __t.object("Terrain", {
   traversable: __t.bool(),
 });
 export type Terrain = __Infer<typeof Terrain>;
+
+export const UiShape = __t.object("UiShape", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  viewer: __t.identity(),
+  layerId: __t.u64(),
+  z: __t.i32(),
+  get kind() {
+    return ShapeKind;
+  },
+  x: __t.f32(),
+  y: __t.f32(),
+  rotation: __t.f32(),
+  scale: __t.f32(),
+  get points() {
+    return __t.array(Point2);
+  },
+  w: __t.f32(),
+  h: __t.f32(),
+  fill: __t.string(),
+  stroke: __t.string(),
+  strokeWidth: __t.f32(),
+  opacity: __t.f32(),
+  text: __t.string(),
+  font: __t.string(),
+  entity: __t.u64(),
+  hittable: __t.bool(),
+});
+export type UiShape = __Infer<typeof UiShape>;
 
 export const Underlay = __t.object("Underlay", {
   id: __t.u64(),

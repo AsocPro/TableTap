@@ -73,3 +73,36 @@ pub enum Gate {
     Proceed,
     Stopped,
 }
+
+// ---------------------------------------------------------------------------
+// Scene (step 4, docs/STEP4_SCENE_CONTRACT.md)
+// ---------------------------------------------------------------------------
+
+/// A local point of a scene shape, in board units before the shape's transform.
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq)]
+pub struct Point2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// What a scene shape draws. Unit-only, so variants can be appended.
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeKind {
+    Circle,
+    Rectangle,
+    Line,
+    Polygon,
+    Text,
+}
+
+/// What generic hit testing found under the pointer (plain Rust, not stored).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SceneRef {
+    /// The `scene_shape` row that was hit.
+    pub shape_id: u64,
+    pub layer_id: u64,
+    /// The `layer.key` of that layer (`pieces` for None units).
+    pub layer_key: String,
+    /// The ruleset-owned id stored in the row's `entity` column.
+    pub entity: u64,
+}

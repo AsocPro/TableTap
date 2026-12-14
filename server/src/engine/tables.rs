@@ -5,7 +5,7 @@
 
 use spacetimedb::{ConnectionId, Identity, Timestamp};
 
-use super::types::{EnforcementMode, OverrideStatus, RulesetKind};
+use super::types::{EnforcementMode, OverrideStatus, Point2, RulesetKind, ShapeKind};
 use crate::rulesets::none::tables::GameState;
 
 #[spacetimedb::table(accessor = action, public)]
@@ -22,6 +22,10 @@ pub struct Action {
     /// Who caused this row. `None` for system rows.
     #[default(None)]
     pub actor: Option<Identity>,
+    /// The `snapshot` taken with this row (step 4), or 0 for none. `game_state` is always `None`
+    /// from step 4 on.
+    #[default(0)]
+    pub snapshot_id: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -43,6 +47,14 @@ pub struct Game {
     /// How the ruleset's `judge` verdicts are applied (step 3).
     #[default(EnforcementMode::Off)]
     pub enforcement: EnforcementMode,
+    /// Board size in board units (step 4). Engine clamping reads these. No UI changes them yet.
+    #[default(600.0)]
+    pub board_w: f32,
+    #[default(400.0)]
+    pub board_h: f32,
+    /// CSS color of the board background (step 4).
+    #[default("#f0f0f0")]
+    pub background: String,
 }
 
 /// One row per (identity, game): who has joined which game.
@@ -79,9 +91,12 @@ pub struct Cursor {
     pub y: f32,
     /// True while the pointer is held down.
     pub pressed: bool,
-    /// The unit under the pointer (cheap geometric test, topmost = highest id).
+    /// Deprecated in step 4: always written as `None`. Use `hover_shape`.
     pub hover_unit: Option<u64>,
     pub updated_at: Timestamp,
+    /// The hittable `scene_shape` under the pointer (`engine::scene::hit_test`), step 4.
+    #[default(None)]
+    pub hover_shape: Option<u64>,
 }
 
 /// Open connections (private). Lets `client_disconnected` tell whether the identity still has
@@ -132,4 +147,139 @@ pub struct OverrideRequest {
     pub resolver: Option<Identity>,
     pub created_at: Timestamp,
     pub resolved_at: Option<Timestamp>,
+}
+
+// ---------------------------------------------------------------------------
+// Scene (step 4, docs/STEP4_SCENE_CONTRACT.md). Any column appended to `scene_shape` must be
+// appended to `ui_shape` and `snapshot_shape` in the same change.
+// ---------------------------------------------------------------------------
+
+/// A draw layer of a game. `key` is unique per game (the ruleset guarantees it); layers draw in
+/// ascending `z`.
+#[derive(Clone, Debug, PartialEq)]
+#[spacetimedb::table(accessor = layer, public)]
+pub struct Layer {
+    #[auto_inc]
+    #[primary_key]
+    pub id: u64,
+    #[index(btree)]
+    pub game_id: u64,
+    pub key: String,
+    pub label: String,
+    pub z: i32,
+}
+
+/// One drawn shape: local `points` plus a transform (`translate(x, y) → rotate → scale`).
+/// Written only through `engine::scene`.
+#[derive(Clone, Debug, PartialEq)]
+#[spacetimedb::table(accessor = scene_shape, public, index(accessor = layer_entity, btree(columns = [layer_id, entity])))]
+pub struct SceneShape {
+    #[auto_inc]
+    #[primary_key]
+    pub id: u64,
+    #[index(btree)]
+    pub game_id: u64,
+    pub layer_id: u64,
+    /// Order within the layer; ties are broken by `id`.
+    pub z: i32,
+    pub kind: ShapeKind,
+    pub x: f32,
+    pub y: f32,
+    /// Radians.
+    pub rotation: f32,
+    pub scale: f32,
+    /// Line: 2, Polygon: 3..=64, other kinds: empty.
+    pub points: Vec<Point2>,
+    /// Circle: diameter in `w`. Rectangle: size, centered. Text: font size in `h`.
+    pub w: f32,
+    pub h: f32,
+    /// CSS colors, `""` = none, at most 64 characters.
+    pub fill: String,
+    pub stroke: String,
+    pub stroke_width: f32,
+    /// 0..=1.
+    pub opacity: f32,
+    /// At most 500 characters.
+    pub text: String,
+    /// `""` means Arial.
+    pub font: String,
+    /// Ruleset-owned id of what this shape depicts, 0 = none.
+    pub entity: u64,
+    /// Whether hit testing and hover consider this shape.
+    pub hittable: bool,
+}
+
+/// Per-viewer feedback shapes (drag boxes, previews). Private; clients read their own rows
+/// through the `my_ui_shape` view. Same columns as `scene_shape` plus `viewer`.
+#[derive(Clone, Debug, PartialEq)]
+#[spacetimedb::table(accessor = ui_shape)]
+pub struct UiShape {
+    #[auto_inc]
+    #[primary_key]
+    pub id: u64,
+    #[index(btree)]
+    pub game_id: u64,
+    #[index(btree)]
+    pub viewer: Identity,
+    pub layer_id: u64,
+    pub z: i32,
+    pub kind: ShapeKind,
+    pub x: f32,
+    pub y: f32,
+    pub rotation: f32,
+    pub scale: f32,
+    pub points: Vec<Point2>,
+    pub w: f32,
+    pub h: f32,
+    pub fill: String,
+    pub stroke: String,
+    pub stroke_width: f32,
+    pub opacity: f32,
+    pub text: String,
+    pub font: String,
+    pub entity: u64,
+    pub hittable: bool,
+}
+
+/// A saved copy of a game's `scene_shape` rows (history replay). At most 100 per game.
+#[derive(Clone, Debug)]
+#[spacetimedb::table(accessor = snapshot, public)]
+pub struct Snapshot {
+    #[auto_inc]
+    #[primary_key]
+    pub id: u64,
+    #[index(btree)]
+    pub game_id: u64,
+    pub taken_at: Timestamp,
+}
+
+/// One `scene_shape` row as it was when its snapshot was taken.
+#[derive(Clone, Debug)]
+#[spacetimedb::table(accessor = snapshot_shape, public)]
+pub struct SnapshotShape {
+    #[auto_inc]
+    #[primary_key]
+    pub id: u64,
+    #[index(btree)]
+    pub snapshot_id: u64,
+    #[index(btree)]
+    pub game_id: u64,
+    pub layer_id: u64,
+    pub z: i32,
+    pub kind: ShapeKind,
+    pub x: f32,
+    pub y: f32,
+    pub rotation: f32,
+    pub scale: f32,
+    pub points: Vec<Point2>,
+    pub w: f32,
+    pub h: f32,
+    pub fill: String,
+    pub stroke: String,
+    pub stroke_width: f32,
+    pub opacity: f32,
+    pub text: String,
+    pub font: String,
+    pub entity: u64,
+    pub hittable: bool,
 }

@@ -27,4 +27,7 @@ export default __t.row({
   get enforcement() {
     return EnforcementMode;
   },
+  boardW: __t.f32().name("board_w"),
+  boardH: __t.f32().name("board_h"),
+  background: __t.string(),
 });

@@ -6,7 +6,8 @@ use super::auth::*;
 use super::ruleset::ruleset;
 use super::tables::*;
 use super::types::RulesetKind;
-use super::{MAX_GAME_DESCRIPTION_CHARS, MAX_GAME_NAME_CHARS, MAX_PLAYER_NAME_CHARS};
+use super::scene::has_layers;
+use super::{DEFAULT_BACKGROUND, DEFAULT_BOARD_H, DEFAULT_BOARD_W, MAX_GAME_DESCRIPTION_CHARS, MAX_GAME_NAME_CHARS, MAX_PLAYER_NAME_CHARS};
 
 /// Creates a game owned by the caller with the given ruleset (enforcement = its default), runs
 /// the ruleset's `setup` (None: border walls only), and joins the caller.
@@ -36,6 +37,9 @@ pub fn create_game(
         created_at: ctx.timestamp,
         ruleset,
         enforcement: rules.default_enforcement(),
+        board_w: DEFAULT_BOARD_W,
+        board_h: DEFAULT_BOARD_H,
+        background: DEFAULT_BACKGROUND.to_string(),
     });
     rules.setup(ctx, &game)?;
     let (player, _) = upsert_player(ctx, game.id, &player_name, &color)?;
@@ -44,10 +48,14 @@ pub fn create_game(
 
 /// Joins the caller to a game, or renames/recolors them if they already joined.
 /// An empty `color` keeps the current color, or picks a free palette color for a new player.
-/// The ruleset's `on_join` runs only when the player row is created.
+/// The ruleset's `on_join` runs only when the player row is created. A game without `layer`
+/// rows (created before step 4) gets its scene built first (`rebuild_scene`).
 #[spacetimedb::reducer]
 pub fn join_game(ctx: &ReducerContext, game_id: u64, player_name: String, color: String) -> Result<(), String> {
     let game = require_game(ctx, game_id)?;
+    if !has_layers(ctx, game_id) {
+        ruleset(game.ruleset).rebuild_scene(ctx, &game)?;
+    }
     let (player, created) = upsert_player(ctx, game_id, &player_name, &color)?;
     if created {
         ruleset(game.ruleset).on_join(ctx, &game, &player)?;

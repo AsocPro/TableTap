@@ -2,7 +2,7 @@ import { Renderer } from "./renderer";
 import { handleInput } from "./input";
 import { DbConnection } from './module_bindings';
 import type { EventContext } from './module_bindings';
-import type { Action, Unit, Terrain, Underlay, Overlay, GameState } from './module_bindings/types';
+import type { Action, GameState } from './module_bindings/types';
 import { GameSetupTab } from './tabs/GameSetupTab';
 import { ActionsTab } from './tabs/ActionsTab';
 import { ActionLog } from './components/ActionLog';
@@ -57,11 +57,10 @@ export class Game {
                 console.log("Subscription applied");
             })
             .subscribe([
-                `SELECT * FROM unit WHERE game_id = ${this.game_id}`,
-                `SELECT * FROM terrain WHERE game_id = ${this.game_id}`,
+                // TEMPORARY (step 4 server phase A): unit/terrain/underlay/overlay are private
+                // now, so the board shape layers stay empty until the step-4 client renders
+                // layer/scene_shape/my_ui_shape/snapshot_shape.
                 `SELECT * FROM action WHERE game_id = ${this.game_id}`,
-                `SELECT * FROM underlay WHERE game_id = ${this.game_id}`,
-                `SELECT * FROM overlay WHERE game_id = ${this.game_id}`,
                 ...gameQueries(this.game_id),
             ]);
 
@@ -132,6 +131,7 @@ export class Game {
         this.playersTab.setOwner(game.owner);
     }
 
+    // TEMPORARY (step 4 server phase A): unused until the scene client lands
     private setupEntityCallbacks<T extends { id: bigint }>(
         collection: {
             onInsert: (cb: (ctx: EventContext, row: T) => void) => void;
@@ -165,30 +165,8 @@ export class Game {
     }
 
     private setupDatabaseCallbacks() {
-        // Handle all entity types
-        this.setupEntityCallbacks<Unit>(
-            this.dbConnection.db.unit,
-            this.currentGameState.units,
-            'units'
-        );
-
-        this.setupEntityCallbacks<Terrain>(
-            this.dbConnection.db.terrain,
-            this.currentGameState.terrains,
-            'terrain'
-        );
-
-        this.setupEntityCallbacks<Underlay>(
-            this.dbConnection.db.underlay,
-            this.currentGameState.underlays,
-            'underlay'
-        );
-
-        this.setupEntityCallbacks<Overlay>(
-            this.dbConnection.db.overlay,
-            this.currentGameState.overlays,
-            'overlay'
-        );
+        // TEMPORARY (step 4 server phase A): the unit/terrain/underlay/overlay tables are
+        // private and no longer in the bindings, so nothing fills the shape mirror.
 
         // Handle action data to extract game states
         const actionCallback = (_ctx: EventContext, action: Action) => {

@@ -44,15 +44,15 @@ impl Ruleset for NoneRuleset {
         Ok(())
     }
 
+    fn rebuild_scene(&self, _ctx: &ReducerContext, _game: &Game) -> Result<(), String> {
+        Ok(()) // phase B
+    }
+
     fn on_release(&self, ctx: &ReducerContext, game: &Game, conn: ConnectionId) {
         drag::release_connection(ctx, game.id, conn);
     }
 
-    fn hover(&self, ctx: &ReducerContext, game: &Game, x: f32, y: f32) -> Option<u64> {
-        shapes::hover_unit_at(ctx, game.id, x, y)
-    }
-
-    fn on_pointer(&self, ctx: &ReducerContext, game: &Game, p: &Player, ev: &PointerEvent) -> Result<(), String> {
+    fn on_pointer(&self, ctx: &ReducerContext, game: &Game, p: &Player, ev: &PointerEvent, _hit: Option<SceneRef>) -> Result<(), String> {
         let connection_id = ctx.connection_id().ok_or_else(|| "This reducer needs a client connection".to_string())?;
         drag::on_pointer(ctx, connection_id, p.identity, game.id, ev.kind, ev.x, ev.y)
     }

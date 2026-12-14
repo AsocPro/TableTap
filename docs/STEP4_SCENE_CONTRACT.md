@@ -189,6 +189,22 @@ Style, for every kind:
 - Grabbing uses `hit` (layer key `pieces`) instead of `find_item_at_point`.
 - `roll_dice` logs with `snapshot_id = take_snapshot(..)`.
 
+## Server implementation notes
+These reconcile the text above with the step-3 code. The tables, columns and reducers are as listed above.
+- **`pointer` order** (step 3 kept): auth and finite checks → `hit = hit_test(raw x, y)` → `on_pointer(.., hit)` (plus `on_release` on Cancel) → cursor upsert. `hover_shape` comes from a **second** `hit_test` after the ruleset ran, so it sees a dragged piece where it now is; an `Err` from `on_pointer` rolls the cursor back too. Both hit tests use the raw point (an off-board pointer hovers nothing); `cursor.x/y` are clamped to `games.board_w/board_h`. `hover_unit` is written as `None`.
+- **Drag state stays per connection** (`pointer_drag`, PK `ConnectionId`), and `on_release(ctx, game, conn: ConnectionId)` is unchanged. The ui box is keyed by (viewer = the drag's identity, layer `ui`, entity = unit id), so two tabs of one identity both see it (the view is per identity).
+- **`engine/scene.rs` API as built:**
+  - `ShapeSpec { z, kind, x, y, rotation, scale, points, w, h, fill, stroke, stroke_width, opacity, text, font, hittable }`, `ShapeSpec::new(kind, x, y)` (z 0, rotation 0, scale 1, opacity 1, everything else empty/0/false) and `validate()`.
+  - Validation: all numbers finite; `scale > 0`; `w`, `h`, `stroke_width ≥ 0`; `opacity` in 0..=1; points: Line exactly 2, Polygon 3..=64, other kinds 0; `fill`, `stroke`, `font` ≤ 64 chars; `text` ≤ 500 chars.
+  - `ensure_layer(ctx, game_id, key, label, z) -> u64` (updates label/z if they differ), `layer_id(ctx, game_id, key)`, plus `has_layers(ctx, game_id)` and `clear_scene(ctx, game_id)` (deletes the game's layer, scene_shape and ui_shape rows; snapshots stay).
+  - `set_entity_shapes(ctx, game_id, layer_id, entity, specs)` updates existing rows **in place** (ids stay stable, unchanged rows are not written) and inserts/deletes the difference. The `ui_` twin is `ui_set_entity_shapes(ctx, game_id, viewer, layer_id, entity, specs)`.
+  - `move_entity(ctx, layer_id, entity, x, y)` puts the entity's first shape (lowest id) at (x, y) and translates its other shapes by the same delta; `ui_move_entity(ctx, viewer, layer_id, entity, x, y)`. `delete_entity(ctx, layer_id, entity)`, `ui_delete_entity(ctx, viewer, layer_id, entity)`, `clear_ui(ctx, game_id, viewer: Option<Identity>)`.
+  - `hit_test` prefilters by a circle around (x, y) of the shape's local reach times `scale`.
+  - `take_snapshot(ctx, game_id) -> u64`.
+- **`my_ui_shape` rows carry `viewer`** (the view returns `UiShape`), always the subscriber's own identity.
+- **Board constants:** the engine's `BOARD_WIDTH/BOARD_HEIGHT` are gone; new games get `DEFAULT_BOARD_W/H` (600/400) and `DEFAULT_BACKGROUND`. The None ruleset keeps its own 600×400 constants in `rulesets/none/shapes.rs` for walls, shape validation and drag clamping.
+- **Bindings:** the row types `Unit`, `Terrain`, `Underlay`, `Overlay`, `Position`, `ShapeType` and `GameState` stay in `types.ts`, because `action.game_state` still references `GameState`. Only their table accessors (`db.unit` etc.) disappear.
+
 ## Client
 
 **`scene.ts` (new)**

@@ -1,6 +1,7 @@
 //! The None ruleset's shape tables and types (the free sandbox board).
 //!
-//! Canonical names and column orders are unchanged from step 2.
+//! Canonical names and column orders are unchanged from step 2. Since step 4 the four shape
+//! tables are private: clients see them only through the scene (`rulesets/none/project.rs`).
 
 use rapier2d::prelude::{Isometry, Real, SharedShape};
 use spacetimedb::{ConnectionId, Identity, SpacetimeType, Timestamp};
@@ -9,7 +10,7 @@ use super::shapes::shape_with_iso;
 use crate::engine::geometry::Collidable;
 
 #[derive(Clone, Debug)]
-#[spacetimedb::table(accessor = unit, public)]
+#[spacetimedb::table(accessor = unit)]
 pub struct Unit {
     #[auto_inc]
     #[primary_key]
@@ -23,7 +24,7 @@ pub struct Unit {
 }
 
 #[derive(Clone, Debug)]
-#[spacetimedb::table(accessor = terrain, public)]
+#[spacetimedb::table(accessor = terrain)]
 pub struct Terrain {
     #[auto_inc]
     #[primary_key]
@@ -38,7 +39,7 @@ pub struct Terrain {
 }
 
 #[derive(Clone, Debug)]
-#[spacetimedb::table(accessor = underlay, public)]
+#[spacetimedb::table(accessor = underlay)]
 pub struct Underlay {
     #[auto_inc]
     #[primary_key]
@@ -52,7 +53,7 @@ pub struct Underlay {
 }
 
 #[derive(Clone, Debug)]
-#[spacetimedb::table(accessor = overlay, public)]
+#[spacetimedb::table(accessor = overlay)]
 pub struct Overlay {
     #[auto_inc]
     #[primary_key]

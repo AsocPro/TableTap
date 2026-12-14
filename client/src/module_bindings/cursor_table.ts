@@ -19,4 +19,5 @@ export default __t.row({
   pressed: __t.bool(),
   hoverUnit: __t.option(__t.u64()).name("hover_unit"),
   updatedAt: __t.timestamp().name("updated_at"),
+  hoverShape: __t.option(__t.u64()).name("hover_shape"),
 });
