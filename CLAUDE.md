@@ -67,23 +67,41 @@ Cache notes: the cargo cache volumes are shared by every checkout/worktree and m
 
 All game state lives in SpacetimeDB tables on the server. The client **never mutates state locally** — it calls server reducers and subscribes to table changes via the SpacetimeDB TypeScript SDK (npm package `spacetimedb`). Reducers are called with a single object argument (`conn.reducers.rollDice({ gameId })`) and return a Promise. Raw pointer events are sent to the server reducer `pointer(game_id, kind: PointerKind {Down, Move, Up, Cancel}, x: f32, y: f32)` with **absolute board coordinates only** (no client-side deltas); the server records a per-connection grab offset at Down, moves that connection's unit to `pointer − grab_offset` (clamped to the board), runs collision detection with `rapier2d`, and updates unit positions. Every `pointer` call also upserts the connection's `cursor` row (x, y, pressed, `hover_unit` from a cheap geometric hit test), written only when a value changed. Moves are sent even when nothing is being dragged (they drive cursors and hover). Reducers that reject input return `Err(String)`; the client's `logReducerError` logs it.
 
-### Server (`server/src/lib.rs`)
+### Server (`server/src/`)
 
-A single-file Rust SpacetimeDB module. Key tables:
+One crate, split into a generic engine and per-ruleset modules (step 3, spec in `docs/STEP3_ENGINE_CONTRACT.md`):
+
+| Path | Contents |
+|---|---|
+| `lib.rs` | `CASE_CONVERSION_POLICY` setting, `mod engine; mod rulesets;`, and the only three lifecycle reducers (`init`, `identity_connected`, `identity_disconnected`). No tables |
+| `engine/types.rs` | `RulesetKind {None}`, `EnforcementMode {Off, Assisted, Strict}`, `OverrideStatus {Draft, Pending, Approved, Rejected, Cancelled}`, `PointerKind`; plain Rust `Verdict`, `Proposal`, `PointerEvent`, `Gate` |
+| `engine/tables.rs` | `games`, `player`, `cursor`, `connection`, `action`, `ruleset_info`, `override_request` |
+| `engine/auth.rs` | `require_game`/`require_player` (returns `(Game, Player)`)/`require_owner`, validation, `upsert_player`, `set_online` |
+| `engine/ruleset.rs` | `Ruleset` trait, `ALL_RULESETS`, `ruleset(kind)` dispatch, `sync_ruleset_info` |
+| `engine/enforce.rs` | `gate()` plus `set_enforcement`, `request_override`, `resolve_override`, `cancel_override` |
+| `engine/lobby.rs`, `input.rs`, `chat.rs` | `create_game`/`join_game`/`leave_game`; `pointer`; `chat_message` + `log_action` |
+| `engine/geometry.rs` | Shape-agnostic `Collidable` trait, ear-clip triangulation, rapier collision/point queries, cheap hit-test helpers |
+| `rulesets/none/` | The `None` ruleset (`NoneRuleset`, static `NONE`): `tables.rs` (`unit`, `terrain`, `underlay`, `overlay`, `pointer_drag`, `ShapeType`, `Position`, `GameState`), `shapes.rs` (validation, border walls, rapier shapes, hover), `seed.rs`, `reducers.rs` (`add_*`, `delete_*`, `delete_at_coordinates`, `delete_all`, `roll_dice`), `drag.rs` |
+
+`engine/` may name None items only in `ruleset.rs` (dispatch) and `tables.rs` (`action.game_state`). Key tables:
 
 | Table | Purpose |
 |---|---|
 | `unit` | Movable game pieces per game |
 | `terrain` | Static map features (traversable or blocking) |
 | `underlay` / `overlay` | Decorative layers drawn below/above units |
-| `action` | Append-only event log (dice rolls, chat, with optional `GameState` snapshot) |
-| `games` | Registry of named games; `owner: Identity` (module identity for seeded games 1 and 2), `created_at` |
+| `action` | Append-only event log (dice rolls, chat, rule/override/settings rows, with optional `GameState` snapshot) |
+| `games` | Registry of named games; `owner: Identity` (module identity for seeded games 1 and 2), `created_at`, `ruleset: RulesetKind`, `enforcement: EnforcementMode` |
 | `player` | Public, one row per (identity, game): name (1-32 chars), color `#rrggbb`, `online`, `joined_at` |
-| `cursor` | Public, one row per connection that sent `pointer` input: PK `connection_id`, game_id, identity, x, y, pressed, `hover_unit: Option<u64>`, updated_at |
+| `cursor` | Public, one row per connection that sent `pointer` input: PK `connection_id`, game_id, identity, x, y (clamped to the board), pressed, `hover_unit: Option<u64>`, updated_at |
 | `connection` | Private, open connections (connection_id → identity); decides `player.online` on disconnect |
-| `pointer_drag` | Private, per-connection drag state: PK = `ConnectionId`, unique `unit_id`, grab offset. Cleared on Up/Cancel, `leave_game`, `delete_all`, and in `client_connected`/`client_disconnected` |
+| `pointer_drag` | Private (None ruleset), per-connection drag state: PK = `ConnectionId`, unique `unit_id`, grab offset. Cleared on Up/Cancel, `leave_game`, `delete_all`, and via `on_release` in `client_connected`/`client_disconnected` |
+| `ruleset_info` | Public, the rulesets this module offers: PK `key` (`"none"`), kind, label, description. Rewritten (only if different) in `init` and `client_connected` |
+| `override_request` | Public, denied actions awaiting a decision: game_id, requester, action_id, args_json, summary, reason, note, `status: OverrideStatus`, resolver, created_at, resolved_at |
 
-Players and auth (step 2, spec in `docs/STEP2_PLAYERS_CONTRACT.md`): `create_game(name, description, player_name, color)` creates a walls-only game owned by the caller and joins them; `join_game(game_id, player_name, color)` creates or renames/recolors the caller's `player` row (empty color = palette pick); `leave_game(game_id)`. Every per-game reducer (`add_*`, `delete_*`, `delete_at_coordinates`, `roll_dice`, `chat_message`, `pointer`, `leave_game`) resolves `ctx.sender()` to a `player` row and otherwise returns `Err("Not a player in this game")`; `delete_all` is owner-only. `action.actor: Option<Identity>` records who did it. `client_connected` records the connection and sets the identity's players online; `client_disconnected` deletes that connection's cursor and drag, and sets the players offline when no other connection of the identity remains. Every HTTP request (`/call`, and `/sql` with a token) runs as its own short-lived connection (connect, request, disconnect), so HTTP calls cannot hold a cursor or drag across requests, and an authenticated `/sql` read sees its own identity as `online`.
+Players and auth (step 2, spec in `docs/STEP2_PLAYERS_CONTRACT.md`): `create_game(name, description, player_name, color, ruleset)` creates a game owned by the caller (enforcement = the ruleset's default, Off for None), runs the ruleset's `setup` (None: walls only), joins the caller and calls `on_join`; `join_game(game_id, player_name, color)` creates (then `on_join`) or renames/recolors the caller's `player` row (empty color = palette pick); `leave_game(game_id)` calls `on_release` for the caller's connections, then `on_leave`, then deletes their cursors and player row. Every per-game reducer (`add_*`, `delete_*`, `delete_at_coordinates`, `roll_dice`, `chat_message`, `pointer`, `leave_game`, override reducers) resolves `ctx.sender()` to a `player` row and otherwise returns `Err("Not a player in this game")`; `delete_all` is owner-only; the None typed reducers also check `game.ruleset == RulesetKind::None`. `action.actor: Option<Identity>` records who did it. `client_connected` records the connection, calls `on_release` for that connection in each of the identity's games, and sets the identity's players online; `client_disconnected` does the same release, deletes that connection's cursor, and sets the players offline when no other connection of the identity remains. Every HTTP request (`/call`, and `/sql` with a token) runs as its own short-lived connection (connect, request, disconnect), so HTTP calls cannot hold a cursor or drag across requests, and an authenticated `/sql` read sees its own identity as `online`.
+
+Enforcement (step 3): ruleset actions that may be judged go through `engine::enforce::gate(ctx, game, player, Proposal)`. Off never calls `judge`; Assisted applies everything and logs `RULE_WARNING`/`RULE_OVERRIDE ... (assisted)`; Strict turns a `Deny` into the caller's single `Draft` `override_request` and the reducer returns `Ok` without applying. `set_enforcement` (owner), `request_override` (Draft → Pending, note ≤ 200 chars), `resolve_override` (any other player; approve replays the proposal through `on_invoke` without `judge`), `cancel_override`. The None ruleset's one rule: a non-owner's single-object delete (`none.delete`, from `delete_unit/terrain/underlay/overlay` and `delete_at_coordinates`) is denied ("Deleting needs the owner's approval").
 
 All shapes share the same `ShapeType` enum (Circle, Rectangle, Line, Polygon, Text) and `position: Vec<Position>` / `size: Vec<u32>` encoding. Collision detection is handled by building a `rapier2d` `QueryPipeline` from the current table rows on each reducer call — there is no persistent physics world.
 
@@ -129,7 +147,7 @@ Every table row carries a `game_id: u64`. The client subscribes with per-game SQ
 
 - `module_bindings/` is generated code — regenerate with `make bindings` (or `update_bindings.sh` with a local CLI) after any server schema change, then review the diff.
 - The module sets `CASE_CONVERSION_POLICY = CaseConversionPolicy::None` so canonical table/column/variant names stay exactly as in 1.x (`selected_unit`, `game_id`, `Circle`). Tables are declared with `#[spacetimedb::table(accessor = ..., public)]` (2.x syntax; `name =` now overrides the canonical name).
-- The board is fixed at 600×400 px. Border walls are created as `Terrain` line segments in `border_terrain_lines()` on `init` (each seeded game gets the id its `games` insert returned). They are recognized by geometry (`is_border_wall`) and survive `delete_all` / `delete_at_coordinates`.
+- The board is fixed at 600×400 px. Border walls are created as `Terrain` line segments by `border_terrain_lines()` (`rulesets/none/shapes.rs`) in the None ruleset's `setup`, for seeded and created games. They are recognized by geometry (`is_border_wall`) and survive `delete_all` / `delete_at_coordinates`.
 - Mutating reducers check that `game_id` exists in `games` and that the caller is a player of it; `delete_unit/terrain/underlay/overlay` take `(game_id, id)` and check the row's game. Shape data from clients is validated (`validate_shape`) before insert. Chat messages must be non-empty and at most 500 characters.
 - `position` for Circle and Rectangle stores the **center** point; for Line and Polygon it stores the endpoint/vertex list. Moving a unit translates every vertex. Polygons (convex or concave) collide via ear-clip triangulation into a compound shape.
 - Collision checks skip traversable terrain (`traversable: true`) so units can move over grass/open ground but not through walls or obstacles.

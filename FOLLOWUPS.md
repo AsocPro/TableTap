@@ -78,6 +78,7 @@ Nothing here blocks new feature work.
 
 ### 11. Cursor rows outside the board
 - The client sends idle pointer moves from anywhere on the page (the owner wants the server-side mouse stream kept), so a `cursor` row can sit far off the board (e.g. `x = 788, y = -51` after clicking in the side panel). Those cursors are simply not visible on other clients. The server could clamp cursor x/y, or mark the cursor as off-board, if it should be shown at the edge or hidden explicitly.
+- **Status (step 3, `step3-server`): fixed by clamping.** `pointer` stores `cursor.x`/`cursor.y` clamped to 0..600 / 0..400, so an off-board pointer shows at the nearest board edge. The ruleset still gets the raw point (dragging past the edge behaves as in step 2), and `hover_unit` uses the raw point, so an off-board pointer hovers nothing. Clamping was chosen over skipping the write so the cursor does not freeze at its last on-board spot and `pressed` stays accurate. No schema change.
 
 ### 12. Player list and leaving
 - ~~`leave_game` has no UI yet, so every identity that ever joined stays in the Players tab (offline). There is no "back to games" button either.~~ **Done (`step3-client`):** a Leave game button in the Players tab calls `leave_game`, clears `?game` and returns to the start screen. Players who close the tab without leaving still stay in the list (offline).
