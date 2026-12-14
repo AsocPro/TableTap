@@ -2,7 +2,7 @@
 
 A snapshot of how the code works **today**, written before the ruleset work. The planned
 direction is in [RULESETS.md](RULESETS.md); the rules to follow are in
-[BEST_PRACTICES.md](BEST_PRACTICES.md). Line numbers refer to `main` at `9485857`; the server sections were updated for branch `fix-server-defects`, for step 2, players and presence (`step2-server`; line numbers dropped there), and for step 3, engine and rulesets (`step3-server`), and for step 4, the generic scene (`step4-server`).
+[BEST_PRACTICES.md](BEST_PRACTICES.md). Line numbers refer to `main` at `9485857`; the server sections were updated for branch `fix-server-defects`, for step 2, players and presence (`step2-server`; line numbers dropped there), and for step 3, engine and rulesets (`step3-server`), for step 4, the generic scene (`step4-server`), and for step 5, the server-described UI (`step5-server`).
 
 ## Overview
 
@@ -22,14 +22,15 @@ direction is in [RULESETS.md](RULESETS.md); the rules to follow are in
 
 ## Server (`server/src/`)
 
-### Layout (steps 3 and 4)
+### Layout (steps 3 to 5)
 - `lib.rs`: the `CASE_CONVERSION_POLICY` setting and the three lifecycle reducers. No tables.
 - `engine/`: `types.rs` (stored enums `RulesetKind`, `EnforcementMode`, `OverrideStatus`, `PointerKind`; plain `Verdict`, `Proposal`, `PointerEvent`, `Gate`), `tables.rs` (`games`, `player`, `cursor`, `connection`, `action`, `ruleset_info`, `override_request`), `auth.rs`, `ruleset.rs` (the `Ruleset` trait + `ruleset(kind)` dispatch + `sync_ruleset_info`), `enforce.rs` (`gate` + override reducers), `lobby.rs`, `input.rs`, `chat.rs`, `geometry.rs` (shape-agnostic: `Collidable::shape_with_iso`, triangulation, rapier queries), `scene.rs` (step 4: `ShapeSpec`, layers, `set/move/delete_entity` and their `ui_` twins, `clear_ui`, `hit_test`, `take_snapshot`, the `my_ui_shape` view). `types.rs` also has `Point2`, `ShapeKind` and the plain `SceneRef`; `tables.rs` also has `layer`, `scene_shape`, `ui_shape`, `snapshot`, `snapshot_shape`.
 - `rulesets/none/`: `NoneRuleset` / static `NONE` in `mod.rs`; `tables.rs` (private shape tables, `pointer_drag`, `ShapeType`, `Position`, `GameState`), `shapes.rs` (validation, walls, rapier shapes, the 600×400 None board constants), `project.rs` (step 4: the only writer of the four shape tables; projects each row into `scene_shape` and draws the drag box), `seed.rs`, `reducers.rs`, `drag.rs`.
+- Step 5 adds `engine/ui.rs` (`WidgetSpec`, `add_panel`/`add_widget`/`clear_panels`, `set_tool`/`reset_tools`, the `my_panel`/`my_widget` views, the `invoke` reducer), `engine/form.rs` (form schema v1: parser + submitted-args validation, mirroring the client's `formSchema.ts`) and `engine/log.rs` (`log()`, 500 entries per game; `kind_of_action_type`), the enums `WidgetKind`, `WidgetStyle`, `Audience`, `LogKind`, and in the None ruleset `ui.rs` (`rebuild_ui`) and `actions.rs` (`on_invoke`, delete tools).
 - The engine names None items only in `ruleset.rs` and `tables.rs` (`action.game_state`).
 
 ### Tables
-Private tables: `connection`, `ui_shape` (read through the per-sender view `my_ui_shape`), and the None ruleset's `unit`, `terrain`, `underlay`, `overlay` and `pointer_drag`. Everything else is `public`. Since step 4 the client renders only `layer`, `scene_shape`, `my_ui_shape`, `snapshot_shape` and `cursor`.
+Private tables: `connection`, `ui_shape` (read through the per-sender view `my_ui_shape`), `panel` and `widget` (views `my_panel`, `my_widget`, step 5), and the None ruleset's `unit`, `terrain`, `underlay`, `overlay` and `pointer_drag`. Everything else is `public`. Since step 4 the client renders only `layer`, `scene_shape`, `my_ui_shape`, `snapshot_shape` and `cursor`.
 
 | Table | Lines | Contents | Notes |
 |---|---|---|---|
@@ -44,7 +45,10 @@ Private tables: `connection`, `ui_shape` (read through the per-sender view `my_u
 | `snapshot` / `snapshot_shape` | — | id, game_id, taken_at / id, snapshot_id, game_id, then the scene_shape columns | history copies of `scene_shape`; at most 100 snapshots per game (oldest pruned with its shapes) |
 | `ruleset_info` | — | PK key, kind, label, description | the rulesets offered (`none` / "None (free sandbox)"); rewritten only where different in `init` and `client_connected` |
 | `override_request` | — | id, game_id, requester, action_id, args_json, summary, reason, note, status, resolver, created_at, resolved_at | one Draft per (requester, game); Drafts > 10 min swept by the gate; newest 50 resolved rows per game kept |
-| `player` | — | id, game_id, identity, name, color, online, joined_at | one row per (identity, game); the auth source for every per-game reducer |
+| `panel` (private) | — | id, game_id, key (unique per game), label, order, `audience: Audience`, `viewer: Option<Identity>` | server-described tabs; clients read `my_panel` (view, `public, primary_key = id`) |
+| `widget` (private) | — | id, game_id, panel_id, order, `kind: WidgetKind`, label, action_id, args_json, fields_json, text, enabled, confirm, `style: WidgetStyle`, tool, audience, viewer | controls of a panel; clients read `my_widget` (same columns + `active`); visible when both the widget's and its panel's audience match |
+| `log_entry` | — | id, game_id, at, actor, `kind: LogKind`, text, `snapshot_id: Option<u64>` | the step-5 log; newest 500 per game; until phase C every log row is also written to `action` |
+| `player` | — | id, game_id, identity, name, color, online, joined_at, `tool` (step 5, `""` default) | one row per (identity, game); the auth source for every per-game reducer |
 | `cursor` | — | PK connection_id, game_id, identity, x, y (f32, clamped to `games.board_w/board_h`), pressed, `hover_unit` (deprecated, always `None`), updated_at, `hover_shape: Option<u64>` | one row per connection that sent `pointer`; written only on change |
 | `connection` (private) | — | PK connection_id, identity, connected_at | open connections; decides `player.online` |
 | `pointer_drag` (private) | — | PK `ConnectionId`, unique unit_id, game_id, identity, grab offset (f32), updated_at | per-connection drag state; replaced `unit_drag` (per identity), which replaced `selected_unit` (per game) |
@@ -63,12 +67,14 @@ Shape encoding:
 - All mutating reducers return `Result<(), String>`, reject an unknown `game_id`, and validate client shape data (`validate_shape`: minimum position/size counts per shape, at most 64 vertices, positions inside the board).
 - Editing: `add_*` and `delete_*(game_id, id)` for each of the four shape tables (the row's `game_id` must match), plus `delete_at_coordinates(game_id, x: f32, y: f32)` and `delete_all`. Border walls are recognized by geometry (`is_border_wall`); `delete_all` and `delete_at_coordinates` keep them, `delete_terrain` by id can still remove them.
 - The None typed reducers also check `games.ruleset == None`. Single-object deletes (`delete_*` by id, and `delete_at_coordinates` once it has picked its target) build a `none.delete` proposal and pass it through the enforcement gate (below). `delete_all` is not gated.
+- Step 5: `invoke(game_id, action_id, args_json)` (player; args ≤ 4096 bytes, a JSON object or `""`; the first enabled, visible widget with that action whose fixed args equal the sent ones (Button/Toggle) or whose form schema accepts them (Form), else `Err("Action not available")`; fixed args override form values; `Proposal{summary: widget.label}` → `gate` → `on_invoke`). The None actions are `none.add` (the `add_*` logic), `none.tool` (toggles `player.tool` between `""` and `delete_one`/`delete_many`), `none.clear` (owner only; `clear_board` also resets every tool), `none.roll`, and the widget-less `none.delete` (pointer tools and override approval only). `join_game` runs `rebuild_ui` when the game has no panels. `identity_disconnected` resets the tools of an identity whose last connection closed.
 - `roll_dice` rolls a d6, takes a scene snapshot (`take_snapshot`, 100 per game) and logs it with `snapshot_id`. `chat_message` adds a log row (rejects empty/whitespace-only and more than 500 characters).
 - `pointer(game_id, kind: PointerKind {Down, Move, Up, Cancel}, x: f32, y: f32)` takes absolute board coordinates only (it replaced `handle_mouse_event`). Drag state is per connection, so a call without a connection id is rejected:
   - The engine first runs `scene::hit_test` on the raw point (hittable `scene_shape` rows only, bounding prefilter, then circle / rect / even-odd polygon / segment distance ≤ max(stroke_width/2, 3)/scale in local coordinates; topmost = highest layer z, then z, then id; Text never hits) and passes the hit to `on_pointer`.
   - **Down** (None): grabs the hit if it is on layer `pieces` (entity = unit id) and inserts the connection's `pointer_drag` row with the grab offset (pointer − `position[0]`), plus a blue drag box in `ui_shape` for the caller. Fails if another pointer holds that unit.
   - **Move**: moves only this connection's unit to `pointer − grab_offset`, translating every vertex, clamped so all vertices stay on the board. Two rapier collision checks then run, one against units and one against blocking terrain; a blocked move leaves the unit and turns the box red, an accepted one moves the unit, its scene row and the (blue) box. Without a drag only the cursor changes.
   - **Up / Cancel**: clears only this connection's drag and its box.
+  - **With a tool on** (`player.tool != ""`, step 5): Down deletes the topmost unit (rapier, highest id) or else non-wall terrain at the point through the gate, and `delete_one` resets the tool; no drag starts, Move is ignored.
   - Cancel also calls `on_release`. Then the connection's `cursor` row is upserted: x/y clamped to the board (FOLLOWUPS #11), `pressed` (Down → true, Up/Cancel → false, Move keeps it), `hover_shape` from a second `hit_test` after the ruleset ran (so it follows a dragged piece), `hover_unit = None`. The row is written only when a value changed.
 
 ### Enforcement and overrides (step 3)

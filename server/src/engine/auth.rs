@@ -108,3 +108,12 @@ pub fn set_online(ctx: &ReducerContext, identity: Identity, online: bool) {
         ctx.db.player().id().update(Player { online, ..p });
     }
 }
+
+/// The identity's last connection closed: every one of its players goes offline and drops its
+/// tool (one write per changed row).
+pub fn go_offline(ctx: &ReducerContext, identity: Identity) {
+    let rows: Vec<Player> = ctx.db.player().identity().filter(&identity).filter(|p| p.online || !p.tool.is_empty()).collect();
+    for p in rows {
+        ctx.db.player().id().update(Player { online: false, tool: String::new(), ..p });
+    }
+}

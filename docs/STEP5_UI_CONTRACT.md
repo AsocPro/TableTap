@@ -237,6 +237,11 @@ These reconcile the text above with the step-4 code (`step5-server`).
 - **Logging API:** `engine::log::log(ctx, game_id, actor, kind, text, snapshot_id)` writes `log_entry` and keeps the newest 500 per game. Until phase C the engine's `chat::log_action[_with_snapshot]` writes both an `action` row and a `log_entry` (kind mapped from the step-3 type; anything unmapped is `Action`).
 - **`rebuild_ui`** deletes and re-inserts the game's panels and widgets (new ids). `setup` calls it after `rebuild_scene`; `join_game` calls it when the game has no `panel` row (games from step 4).
 - **`player.tool`** is appended with `#[default("")]`, so publishing over step-4 data disconnects clients (they reconnect on their own).
+- **Delete tools (phase B, `rulesets/none/actions.rs`).** While `player.tool != ""`, `on_pointer` skips the drag code: Down first drops any drag of this connection, resets a `delete_one` tool to `""` (also when nothing is under the pointer, or when Strict turns the delete into a Draft: the old client turned Delete One off after any click), then deletes through the same path as `delete_at_coordinates` (`delete_at`: rapier point query on units, else on non-wall terrain, then `gated_delete`). Move is ignored; Up/Cancel only drop a leftover drag. The engine still updates the cursor (`pressed` included).
+- **"Topmost" with rapier:** `geometry::find_item_at_point` now returns the *highest id* among all items containing the point (it used to return whichever rapier reported first). All None units share one z, so the highest id is the one drawn on top. This also changes the legacy `delete_at_coordinates`. It is not the scene `hit_test`: a Line unit is hard to hit with a rapier point query, as before.
+- **Tools reset** when the identity's last connection closes (`auth::go_offline`, one write per player row), on `none.clear` and on the legacy `delete_all` (both call `clear_board`). `none.tool` accepts only `delete_one`/`delete_many`.
+- **`none.add` numbers** are read as JSON numbers and converted to whole `u32` (`100.0` is accepted, like the schema's `integer` check); `validate_shape` and the `project.rs` writers are shared with the typed `add_*` reducers.
+- **`none.roll`/`roll_dice`** share `reducers::roll`: snapshot first, then the log (Roll + legacy `DICE_ROLL` action row with the same snapshot id).
 
 ## Client
 

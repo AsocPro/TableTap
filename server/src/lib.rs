@@ -8,7 +8,7 @@ use spacetimedb::{CaseConversionPolicy, ReducerContext, Table};
 mod engine;
 mod rulesets;
 
-use engine::auth::set_online;
+use engine::auth::{go_offline, set_online};
 use engine::ruleset::{ruleset, sync_ruleset_info, Ruleset};
 use engine::tables::*;
 use engine::types::{EnforcementMode, RulesetKind};
@@ -79,6 +79,7 @@ pub fn identity_disconnected(ctx: &ReducerContext) {
         ctx.db.connection().connection_id().delete(connection_id);
     }
     if ctx.db.connection().identity().filter(&identity).next().is_none() {
-        set_online(ctx, identity, false);
+        // Last connection: offline, and the active tool resets (step 5).
+        go_offline(ctx, identity);
     }
 }

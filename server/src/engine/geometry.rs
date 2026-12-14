@@ -144,20 +144,19 @@ pub fn collides_with_any<T: Collidable>(shape: &SharedShape, iso: &Isometry<Real
     colliding
 }
 
-/// The id of an item containing the point (rapier point query), if any.
+/// The topmost item containing the point (rapier point query), if any. Items of one table share
+/// a z, so the topmost is the one drawn last: the highest id (step 5).
 pub fn find_item_at_point<T: Collidable>(items: &[T], x: f32, y: f32) -> Option<u64> {
     let (bodies, colliders, handle_to_id) = build_colliders(items, false, None);
     let mut pipeline = QueryPipeline::new();
     pipeline.update(&bodies, &colliders);
     let click_point = Point::new(x, y);
-    let mut found_item_id = None;
+    let mut found_item_id: Option<u64> = None;
     pipeline.intersections_with_point(&bodies, &colliders, &click_point, QueryFilter::default(), |handle| {
         if let Some(&item_id) = handle_to_id.get(&handle) {
-            found_item_id = Some(item_id);
-            false
-        } else {
-            true
+            found_item_id = Some(found_item_id.map_or(item_id, |f| f.max(item_id)));
         }
+        true
     });
     found_item_id
 }
