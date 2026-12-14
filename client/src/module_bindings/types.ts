@@ -42,12 +42,26 @@ export const Cursor = __t.object("Cursor", {
 });
 export type Cursor = __Infer<typeof Cursor>;
 
+// The tagged union or sum type for the algebraic type `EnforcementMode`.
+export const EnforcementMode = __t.enum("EnforcementMode", {
+  Off: __t.unit(),
+  Assisted: __t.unit(),
+  Strict: __t.unit(),
+});
+export type EnforcementMode = __Infer<typeof EnforcementMode>;
+
 export const Game = __t.object("Game", {
   id: __t.u64(),
   name: __t.string(),
   description: __t.string(),
   owner: __t.identity(),
   createdAt: __t.timestamp(),
+  get ruleset() {
+    return RulesetKind;
+  },
+  get enforcement() {
+    return EnforcementMode;
+  },
 });
 export type Game = __Infer<typeof Game>;
 
@@ -81,6 +95,34 @@ export const Overlay = __t.object("Overlay", {
   },
 });
 export type Overlay = __Infer<typeof Overlay>;
+
+export const OverrideRequest = __t.object("OverrideRequest", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  requester: __t.identity(),
+  actionId: __t.string(),
+  argsJson: __t.string(),
+  summary: __t.string(),
+  reason: __t.string(),
+  note: __t.string(),
+  get status() {
+    return OverrideStatus;
+  },
+  resolver: __t.option(__t.identity()),
+  createdAt: __t.timestamp(),
+  resolvedAt: __t.option(__t.timestamp()),
+});
+export type OverrideRequest = __Infer<typeof OverrideRequest>;
+
+// The tagged union or sum type for the algebraic type `OverrideStatus`.
+export const OverrideStatus = __t.enum("OverrideStatus", {
+  Draft: __t.unit(),
+  Pending: __t.unit(),
+  Approved: __t.unit(),
+  Rejected: __t.unit(),
+  Cancelled: __t.unit(),
+});
+export type OverrideStatus = __Infer<typeof OverrideStatus>;
 
 export const Player = __t.object("Player", {
   id: __t.u64(),
@@ -118,6 +160,22 @@ export const Position = __t.object("Position", {
   y: __t.u32(),
 });
 export type Position = __Infer<typeof Position>;
+
+export const RulesetInfo = __t.object("RulesetInfo", {
+  key: __t.string(),
+  get kind() {
+    return RulesetKind;
+  },
+  label: __t.string(),
+  description: __t.string(),
+});
+export type RulesetInfo = __Infer<typeof RulesetInfo>;
+
+// The tagged union or sum type for the algebraic type `RulesetKind`.
+export const RulesetKind = __t.enum("RulesetKind", {
+  None: __t.unit(),
+});
+export type RulesetKind = __Infer<typeof RulesetKind>;
 
 // The tagged union or sum type for the algebraic type `ShapeType`.
 export const ShapeType = __t.enum("ShapeType", {

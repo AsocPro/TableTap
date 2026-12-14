@@ -170,6 +170,18 @@ A game owner playing alone cannot approve their own requests. They should switch
 - **`delete_all`** is owner-only and not gated.
 - **Dependencies:** add `serde = { version = "1", features = ["derive"] }` and `serde_json = "1"` as direct deps. Both are already in Cargo.lock as transitive deps. Commit the updated lock, because builds use `--locked`.
 
+## Server implementation notes
+These pin down details of the step-3 server where the text above was ambiguous or written before step 2 merged. The interface (tables, columns, reducers, arguments) is unchanged.
+- **`pointer` order:** the server calls `on_pointer` (and `on_release` on Cancel) *before* it upserts the cursor, not after. That is the step-2 behaviour: `hover_unit` sees a dragged unit where it now is, and an `Err` from Down (unit already held) rolls the cursor update back too.
+- **Cursor clamp (FOLLOWUPS #11):** `cursor.x`/`cursor.y` are clamped to the board (0..600, 0..400). The ruleset still gets the raw point, so dragging past the edge works as before, and `hover_unit` uses the raw point (an off-board pointer hovers nothing).
+- **Layout:** `engine/geometry.rs` is shape-agnostic: `Collidable` exposes `shape_with_iso() -> Option<(SharedShape, Isometry)>`, and the None-specific helpers (`ShapeType` → rapier shape, hover hit test, `validate_shape`, border walls) live in an extra file, `rulesets/none/shapes.rs`. `PointerKind` lives in `engine/types.rs`. Board size constants are in `engine/mod.rs` until step 4.
+- **`init`** seeds the demo content first and then calls `setup` (walls), so row ids match step 2.
+- **`on_release` (None)** deletes the connection's `pointer_drag` row only if it belongs to that game.
+- **Errors:** `set_enforcement` by a non-owner returns `"Not the game owner"`; `delete_all` keeps its step-2 text `"Only the game owner can do this"`. Resolving your own request returns `"You cannot resolve your own override request"`.
+- **`cancel_override`** sets `resolved_at` and writes no log row. `request_override` logs `OVERRIDE_REQUEST` "{name} asks: {summary} ({reason}) {note}"; `resolve_override` logs `RULE_OVERRIDE` "{resolver name} approved|rejected: {summary}".
+- **Drafts:** a new denial deletes the caller's old Draft in that game and inserts a new row (new id). The 10-minute sweep runs at the start of every `gate` call in that game, whatever the mode. Pruning to 50 resolved rows runs after `resolve_override` and `cancel_override`.
+- **`none.delete`** applies to the row's existence check before the gate: deleting a missing row errs (step-2 message) and never creates a Draft.
+
 ## Client
 - **`net.ts`:**
   - `createGame(..., ruleset)`.

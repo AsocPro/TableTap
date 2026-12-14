@@ -175,12 +175,12 @@ export function isOwner(conn: DbConnection, game: GameRow | undefined): boolean 
 }
 
 export function onRulesets(conn: DbConnection, listener: RowListener<RulesetInfoRow>) {
-    listen<RulesetInfoRow>(conn.db.ruleset_info, listener);
+    listen<RulesetInfoRow>(conn.db.rulesetInfo, listener);
 }
 
 // The rulesets this module offers, in key order
 export function allRulesets(conn: DbConnection): RulesetInfoRow[] {
-    return [...conn.db.ruleset_info.iter()].sort((a, b) => a.key.localeCompare(b.key));
+    return [...conn.db.rulesetInfo.iter()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
 // The `ruleset_info` label of a game's ruleset (the enum name if the row is not in yet)
@@ -248,7 +248,7 @@ export function setEnforcement(conn: DbConnection, gameId: bigint, mode: Enforce
 }
 
 export function onOverrideRequests(conn: DbConnection, listener: RowListener<OverrideRequestRow>) {
-    listen<OverrideRequestRow>(conn.db.override_request, listener);
+    listen<OverrideRequestRow>(conn.db.overrideRequest, listener);
 }
 
 export function overrideStatus(row: OverrideRequestRow): OverrideStatusName {
