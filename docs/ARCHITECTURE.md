@@ -2,7 +2,7 @@
 
 A snapshot of how the code works **today**, written before the ruleset work. The planned
 direction is in [RULESETS.md](RULESETS.md); the rules to follow are in
-[BEST_PRACTICES.md](BEST_PRACTICES.md). Line numbers refer to `main` at `9485857`; the server sections were updated for branch `fix-server-defects`, for step 2, players and presence (`step2-server`; line numbers dropped there), and for step 3, engine and rulesets (`step3-server`).
+[BEST_PRACTICES.md](BEST_PRACTICES.md). Line numbers refer to `main` at `9485857`; the server sections were updated for branch `fix-server-defects`, for step 2, players and presence (`step2-server`; line numbers dropped there), and for step 3, engine and rulesets (`step3-server`), and for step 4, the generic scene (`step4-server`).
 
 ## Overview
 
@@ -10,8 +10,8 @@ direction is in [RULESETS.md](RULESETS.md); the rules to follow are in
  browser (client/)                          SpacetimeDB 2.18 (server/)
  ─────────────────                          ──────────────────────────
  main.ts  start screen ──► Game ──WebSocket──► reducers (engine/, rulesets/none/)
- input.ts pointer events ─► pointer ──────────┘   │ write
- game.ts  subscriptions ◄── row diffs ◄──────── tables (public, except connection/pointer_drag)
+ input.ts pointer events ─► pointer ──────────┘   │ write (None state → project.rs → scene)
+ game.ts  subscriptions ◄── row diffs ◄──────── public tables + my_ui_shape view
  renderer.ts 4 canvases (terrain/underlay/units/overlay) + cursor layer
 ```
 
@@ -22,26 +22,30 @@ direction is in [RULESETS.md](RULESETS.md); the rules to follow are in
 
 ## Server (`server/src/`)
 
-### Layout (step 3)
+### Layout (steps 3 and 4)
 - `lib.rs`: the `CASE_CONVERSION_POLICY` setting and the three lifecycle reducers. No tables.
-- `engine/`: `types.rs` (stored enums `RulesetKind`, `EnforcementMode`, `OverrideStatus`, `PointerKind`; plain `Verdict`, `Proposal`, `PointerEvent`, `Gate`), `tables.rs` (`games`, `player`, `cursor`, `connection`, `action`, `ruleset_info`, `override_request`), `auth.rs`, `ruleset.rs` (the `Ruleset` trait + `ruleset(kind)` dispatch + `sync_ruleset_info`), `enforce.rs` (`gate` + override reducers), `lobby.rs`, `input.rs`, `chat.rs`, `geometry.rs` (shape-agnostic: `Collidable::shape_with_iso`, triangulation, rapier queries).
-- `rulesets/none/`: `NoneRuleset` / static `NONE` in `mod.rs`; `tables.rs` (shape tables, `pointer_drag`, `ShapeType`, `Position`, `GameState`), `shapes.rs` (validation, walls, rapier shapes, hover), `seed.rs`, `reducers.rs`, `drag.rs`.
+- `engine/`: `types.rs` (stored enums `RulesetKind`, `EnforcementMode`, `OverrideStatus`, `PointerKind`; plain `Verdict`, `Proposal`, `PointerEvent`, `Gate`), `tables.rs` (`games`, `player`, `cursor`, `connection`, `action`, `ruleset_info`, `override_request`), `auth.rs`, `ruleset.rs` (the `Ruleset` trait + `ruleset(kind)` dispatch + `sync_ruleset_info`), `enforce.rs` (`gate` + override reducers), `lobby.rs`, `input.rs`, `chat.rs`, `geometry.rs` (shape-agnostic: `Collidable::shape_with_iso`, triangulation, rapier queries), `scene.rs` (step 4: `ShapeSpec`, layers, `set/move/delete_entity` and their `ui_` twins, `clear_ui`, `hit_test`, `take_snapshot`, the `my_ui_shape` view). `types.rs` also has `Point2`, `ShapeKind` and the plain `SceneRef`; `tables.rs` also has `layer`, `scene_shape`, `ui_shape`, `snapshot`, `snapshot_shape`.
+- `rulesets/none/`: `NoneRuleset` / static `NONE` in `mod.rs`; `tables.rs` (private shape tables, `pointer_drag`, `ShapeType`, `Position`, `GameState`), `shapes.rs` (validation, walls, rapier shapes, the 600×400 None board constants), `project.rs` (step 4: the only writer of the four shape tables; projects each row into `scene_shape` and draws the drag box), `seed.rs`, `reducers.rs`, `drag.rs`.
 - The engine names None items only in `ruleset.rs` and `tables.rs` (`action.game_state`).
 
 ### Tables
-All tables except `connection` and `pointer_drag` are `public`, and every client can subscribe to them. The shape tables and `pointer_drag` belong to the None ruleset; the rest are engine tables.
+Private tables: `connection`, `ui_shape` (read through the per-sender view `my_ui_shape`), and the None ruleset's `unit`, `terrain`, `underlay`, `overlay` and `pointer_drag`. Everything else is `public`. Since step 4 the client renders only `layer`, `scene_shape`, `my_ui_shape`, `snapshot_shape` and `cursor`.
 
 | Table | Lines | Contents | Notes |
 |---|---|---|---|
-| `unit` | 59-71 | id, game_id, shape_type, size, color, position | movable pieces |
-| `terrain` | 81-94 | same as unit, plus `traversable` | blocking or passable |
-| `underlay` / `overlay` | 135-161 | same shape fields as unit | decoration only |
-| `action` | 113-124 | id, game_id, timestamp, `action_type: String`, description, `Option<GameState>`, `actor: Option<Identity>` | append-only log; dice rolls store a full board snapshot; `actor` is the caller (`None` for system rows) |
-| `games` | — | id, name, description, `owner: Identity`, `created_at`, `ruleset: RulesetKind`, `enforcement: EnforcementMode` | seeded games 1 and 2 are owned by the module identity, None + Off |
+| `unit` (private) | — | id, game_id, shape_type, size, color, position | None: movable pieces |
+| `terrain` (private) | — | same as unit, plus `traversable` | None: blocking or passable |
+| `underlay` / `overlay` (private) | — | same shape fields as unit | None: decoration only |
+| `action` | — | id, game_id, timestamp, `action_type: String`, description, `Option<GameState>`, `actor: Option<Identity>`, `snapshot_id: u64` | append-only log; `actor` is the caller (`None` for system rows); dice rolls point at a `snapshot` (`snapshot_id`, 0 = none); `game_state` is always `None` since step 4 |
+| `games` | — | id, name, description, `owner: Identity`, `created_at`, `ruleset: RulesetKind`, `enforcement: EnforcementMode`, `board_w`, `board_h` (f32, 600/400), `background` (`#f0f0f0`) | seeded games 1 and 2 are owned by the module identity, None + Off |
+| `layer` | — | id, game_id, key, label, z | draw layers per game (None: terrain 10, underlay 20, pieces 30, overlay 40, ui 100) |
+| `scene_shape` | — | id, game_id, layer_id, z, kind: `ShapeKind`, x, y, rotation, scale, points: `Vec<Point2>`, w, h, fill, stroke, stroke_width, opacity, text, font, entity, hittable | what the client draws; index `layer_entity` (layer_id, entity). None: one row per legacy row, entity = row id, only `pieces` hittable |
+| `ui_shape` (private) | — | as `scene_shape` plus `viewer: Identity` after game_id | per-viewer feedback (None: the drag box); clients read `my_ui_shape` (view, `public, primary_key = id`, rows with viewer = sender) |
+| `snapshot` / `snapshot_shape` | — | id, game_id, taken_at / id, snapshot_id, game_id, then the scene_shape columns | history copies of `scene_shape`; at most 100 snapshots per game (oldest pruned with its shapes) |
 | `ruleset_info` | — | PK key, kind, label, description | the rulesets offered (`none` / "None (free sandbox)"); rewritten only where different in `init` and `client_connected` |
 | `override_request` | — | id, game_id, requester, action_id, args_json, summary, reason, note, status, resolver, created_at, resolved_at | one Draft per (requester, game); Drafts > 10 min swept by the gate; newest 50 resolved rows per game kept |
 | `player` | — | id, game_id, identity, name, color, online, joined_at | one row per (identity, game); the auth source for every per-game reducer |
-| `cursor` | — | PK connection_id, game_id, identity, x, y (f32, clamped to the board), pressed, `hover_unit: Option<u64>`, updated_at | one row per connection that sent `pointer`; written only on change |
+| `cursor` | — | PK connection_id, game_id, identity, x, y (f32, clamped to `games.board_w/board_h`), pressed, `hover_unit` (deprecated, always `None`), updated_at, `hover_shape: Option<u64>` | one row per connection that sent `pointer`; written only on change |
 | `connection` (private) | — | PK connection_id, identity, connected_at | open connections; decides `player.online` |
 | `pointer_drag` (private) | — | PK `ConnectionId`, unique unit_id, game_id, identity, grab offset (f32), updated_at | per-connection drag state; replaced `unit_drag` (per identity), which replaced `selected_unit` (per game) |
 
@@ -52,20 +56,20 @@ Shape encoding:
 - Text shapes draw the `color` field *as the text*, so the field has two meanings.
 
 ### Reducers
-- `init` writes `ruleset_info`, then creates "Game 1" and "Game 2" (None, Off) and seeds each one (`none::seed::seed_demo`, then `setup` for the border walls from `border_terrain_lines()`) under the id returned by the `games` insert (1 and 2).
+- `init` writes `ruleset_info`, then creates "Game 1" and "Game 2" (None, Off, 600×400) and seeds each one (`none::seed::seed_demo`, then `setup`: the border walls from `border_terrain_lines()` and `rebuild_scene`) under the id returned by the `games` insert (1 and 2).
 - `identity_connected` rewrites `ruleset_info` if needed, records the connection in `connection` (clearing any leftover cursor for that connection id, and calling the ruleset's `on_release` for it in every game the identity plays, which drops a leftover drag) and sets `online = true` on the identity's players. `identity_disconnected` deletes the connection's row and cursor, calls `on_release` (drops its drag), and sets `online = false` on the identity's players if no other connection remains. (2.x no longer generates client bindings for lifecycle reducers.) Every HTTP request (`/call`, and `/sql` with a token) runs as its own short-lived connection (connect, request, disconnect), so it cannot keep a cursor or drag between requests.
-- Players: `create_game(name, description, player_name, color, ruleset)` (owner = caller, enforcement = the ruleset's default, `setup` = walls only for None, caller joins, `on_join`), `join_game(game_id, player_name, color)` (create + `on_join`, or rename/recolor; empty color picks a free palette color), `leave_game(game_id)` (`on_release` for the caller's connections, `on_leave`, then deletes the caller's player row and cursors in that game).
+- Players: `create_game(name, description, player_name, color, ruleset)` (owner = caller, enforcement = the ruleset's default, `setup` = walls only for None, caller joins, `on_join`), `join_game(game_id, player_name, color)` (first runs `rebuild_scene` if the game has no `layer` rows, which upgrades step-3 data; then create + `on_join`, or rename/recolor; empty color picks a free palette color), `leave_game(game_id)` (`on_release` for the caller's connections, `on_leave`, then deletes the caller's player row and cursors in that game).
 - Auth: every per-game reducer resolves `ctx.sender()` to a `player` row (`require_player`) and returns `Err("Not a player in this game")` otherwise. `delete_all` is owner-only (`require_owner`).
 - All mutating reducers return `Result<(), String>`, reject an unknown `game_id`, and validate client shape data (`validate_shape`: minimum position/size counts per shape, at most 64 vertices, positions inside the board).
 - Editing: `add_*` and `delete_*(game_id, id)` for each of the four shape tables (the row's `game_id` must match), plus `delete_at_coordinates(game_id, x: f32, y: f32)` and `delete_all`. Border walls are recognized by geometry (`is_border_wall`); `delete_all` and `delete_at_coordinates` keep them, `delete_terrain` by id can still remove them.
 - The None typed reducers also check `games.ruleset == None`. Single-object deletes (`delete_*` by id, and `delete_at_coordinates` once it has picked its target) build a `none.delete` proposal and pass it through the enforcement gate (below). `delete_all` is not gated.
-- `roll_dice` rolls a d6 and saves a snapshot. `chat_message` adds a log row (rejects empty/whitespace-only and more than 500 characters).
+- `roll_dice` rolls a d6, takes a scene snapshot (`take_snapshot`, 100 per game) and logs it with `snapshot_id`. `chat_message` adds a log row (rejects empty/whitespace-only and more than 500 characters).
 - `pointer(game_id, kind: PointerKind {Down, Move, Up, Cancel}, x: f32, y: f32)` takes absolute board coordinates only (it replaced `handle_mouse_event`). Drag state is per connection, so a call without a connection id is rejected:
-  - **Down**: hit-tests units with `find_item_at_point` and inserts the connection's `pointer_drag` row with the grab offset (pointer − `position[0]`). Fails if another pointer holds that unit.
-  - **Move**: moves only this connection's unit to `pointer − grab_offset`, translating every vertex, clamped so all vertices stay on the board. Two rapier collision checks then run, one against units and one against blocking terrain, and the move is dropped silently if either hits. Without a drag only the cursor changes.
-  - **Up / Cancel**: clears only this connection's drag.
-  - The engine's `pointer` dispatches these to the game's ruleset (`on_pointer`; Cancel also calls `on_release`), then upserts the cursor; the ruleset gets the raw coordinates, the cursor row stores them clamped to the board (FOLLOWUPS #11).
-  - Then the connection's `cursor` row is upserted: `pressed` (Down → true, Up/Cancel → false, Move keeps it), and `hover_unit` from `hover_unit_at`, a cheap geometric test (circle distance, rect bounds, segment distance ≤ half width + 3, even-odd point-in-polygon; highest id wins), no rapier. The row is written only when a value changed.
+  - The engine first runs `scene::hit_test` on the raw point (hittable `scene_shape` rows only, bounding prefilter, then circle / rect / even-odd polygon / segment distance ≤ max(stroke_width/2, 3)/scale in local coordinates; topmost = highest layer z, then z, then id; Text never hits) and passes the hit to `on_pointer`.
+  - **Down** (None): grabs the hit if it is on layer `pieces` (entity = unit id) and inserts the connection's `pointer_drag` row with the grab offset (pointer − `position[0]`), plus a blue drag box in `ui_shape` for the caller. Fails if another pointer holds that unit.
+  - **Move**: moves only this connection's unit to `pointer − grab_offset`, translating every vertex, clamped so all vertices stay on the board. Two rapier collision checks then run, one against units and one against blocking terrain; a blocked move leaves the unit and turns the box red, an accepted one moves the unit, its scene row and the (blue) box. Without a drag only the cursor changes.
+  - **Up / Cancel**: clears only this connection's drag and its box.
+  - Cancel also calls `on_release`. Then the connection's `cursor` row is upserted: x/y clamped to the board (FOLLOWUPS #11), `pressed` (Down → true, Up/Cancel → false, Move keeps it), `hover_shape` from a second `hit_test` after the ruleset ran (so it follows a dragged piece), `hover_unit = None`. The row is written only when a value changed.
 
 ### Enforcement and overrides (step 3)
 - `gate(ctx, game, player, Proposal)` → `Proceed` or `Stopped`. Off: `judge` is not called. Assisted: Warn logs `RULE_WARNING`, Deny logs `RULE_OVERRIDE` "{summary}: {reason} (assisted)", both proceed. Strict: Deny replaces the caller's Draft and returns Stopped; the reducer then returns `Ok` without applying, so the Draft commits. Log rows have `actor = Some(sender)` and no snapshot.
@@ -74,6 +78,7 @@ Shape encoding:
 
 ### Geometry
 - `engine/geometry.rs` holds the shape-agnostic `Collidable` trait (`id`, `shape_with_iso`, `traversable`) and the rapier queries; the None ruleset implements it for `Unit`/`Terrain` with `rulesets/none/shapes.rs::shape_with_iso`, which turns shape rows into rapier2d shapes. Circle/Rectangle are placed at `position[0]`; Line/Polygon use absolute vertices at the identity. Polygons (convex or concave) are ear-clip triangulated into a compound of triangles; self-intersecting polygons are best effort.
+- Hover and grabbing use the generic `scene::hit_test` (no rapier); rapier is used only for drag collisions and `delete_at_coordinates`.
 - Each check builds a fresh `QueryPipeline` from the table rows. There is no persistent physics world, and WASM statics don't persist between calls in a dependable way anyway.
 
 ## Client (`client/src/`)
@@ -104,7 +109,7 @@ Server:
 4. ~~Disconnecting mid-drag leaves a stale `selected_unit` row.~~ **Fixed:** `identity_disconnected` clears the connection's drag and cursor (and `identity_connected` clears leftovers for a reused connection id). A periodic sweep by `updated_at` is not implemented yet, so `connection`/`cursor`/`pointer_drag` rows of a host crash stay in a persistent database.
 5. ~~Polygon and Line units are positioned twice (`lib.rs:276`) and collapse to one point when moved. Concave polygons never collide.~~ **Fixed:** moves translate every vertex, the moving shape is placed once, and polygons are triangulated (concave ones included).
 6. ~~`delete_all` removes the border walls but leaves underlays and overlays. `delete_*` by id ignores `game_id`.~~ **Fixed:** `delete_all` keeps the walls and also clears underlays, overlays and drags; `delete_*` takes `game_id` and checks it; `delete_at_coordinates` skips walls.
-7. `action` grows without bound: every dice roll stores a full board snapshot, and chat has no length limit. **Partly fixed:** chat is capped at 500 characters and empty messages are rejected. Dice snapshots are kept (history replay uses them), so `action` still grows by one board copy per roll; pruning is still open.
+7. `action` grows without bound: every dice roll stores a full board snapshot, and chat has no length limit. **Partly fixed:** chat is capped at 500 characters and empty messages are rejected. Since step 4 dice snapshots are `snapshot`/`snapshot_shape` rows capped at 100 per game; the `action` rows themselves are still not pruned.
 
 Client:
 

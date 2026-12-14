@@ -83,3 +83,16 @@ Nothing here blocks new feature work.
 - `leave_game` has no UI yet, so every identity that ever joined stays in the Players tab (offline). There is no "back to games" button either; reloading without `?game=` returns to the start screen.
 - `create_game` returns no id, so the client takes the newest game owned by its identity after the reducer resolves (`net.createGame`). Two creates in flight from one identity could pick the wrong one.
 - The auth token is stored per server in localStorage, so tabs in the same browser share an identity (and player row) but have separate cursors. Clearing site data creates a new identity.
+
+## Server follow-ups from `step4-server`
+
+### 12. Temporary client stub until the step-4 client lands
+- `unit`/`terrain`/`underlay`/`overlay` are private, so `game.ts` no longer subscribes to them and the board's four shape canvases stay empty. Cursors, chat, log, setup forms and dragging (server-side) still work. History replay shows nothing (dice rows now carry `snapshot_id`, not `game_state`). The step-4 client (`scene.ts`, one canvas per `layer`) replaces this.
+
+### 13. Scene write volume and hit tests
+- Each accepted drag move writes 4 rows (unit, its `scene_shape`, the `ui_shape` box, `pointer_drag.updated_at`); a blocked move writes the box only when its color changes. `pointer` runs `hit_test` twice (before `on_pointer` for the grab, after it for `hover_shape`), each an indexed scan of the game's `scene_shape` rows with a bounding prefilter. Fine for the sandbox sizes; revisit if games get thousands of shapes.
+
+### 14. Upgrade path and stale references
+- A game migrated from step 3 has no `layer` rows until someone calls `join_game` (the client always does on entry). A game nobody joins shows nothing in a scene-only client.
+- `action.snapshot_id` of a roll whose snapshot was pruned (101st roll) points at a missing `snapshot`; the client must treat it as "not clickable". `action` rows themselves are still not pruned (#7).
+- The drag box is per identity (the view filters by sender), so two tabs of the same identity both see a box while one of them drags.

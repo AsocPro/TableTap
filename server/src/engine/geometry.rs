@@ -1,4 +1,5 @@
-//! Ruleset-independent geometry: polygon triangulation, rapier helpers and cheap hit tests.
+//! Ruleset-independent geometry: polygon triangulation and rapier helpers (the cheap scene hit
+//! test lives in `engine/scene.rs`).
 //!
 //! Everything here works on rapier points and shapes. A ruleset turns its own rows into those
 //! by implementing `Collidable` (the None ruleset does it for `Unit` and `Terrain`).
@@ -159,26 +160,4 @@ pub fn find_item_at_point<T: Collidable>(items: &[T], x: f32, y: f32) -> Option<
         }
     });
     found_item_id
-}
-
-/// Squared distance from `p` to segment `ab`.
-pub fn segment_dist_sq(p: Point<Real>, a: Point<Real>, b: Point<Real>) -> f32 {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let len_sq = dx * dx + dy * dy;
-    let t = if len_sq > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
-    let (cx, cy) = (a.x + t * dx - p.x, a.y + t * dy - p.y);
-    cx * cx + cy * cy
-}
-
-/// Even-odd point-in-polygon test (convex or concave).
-pub fn point_in_polygon(p: Point<Real>, pts: &[Point<Real>]) -> bool {
-    let mut inside = false;
-    let n = pts.len();
-    for i in 0..n {
-        let (a, b) = (pts[i], pts[(i + n - 1) % n]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-    }
-    inside
 }

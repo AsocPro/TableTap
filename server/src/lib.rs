@@ -40,7 +40,7 @@ pub fn init(ctx: &ReducerContext) -> Result<(), String> {
         });
         // Demo content first, then the walls, so row ids match step 2. `setup` also builds the
         // scene (`rebuild_scene`).
-        rulesets::none::seed::seed_demo(ctx, game.id);
+        rulesets::none::seed::seed_demo(ctx, game.id)?;
         rulesets::none::NONE.setup(ctx, &game)?;
     }
     Ok(())
