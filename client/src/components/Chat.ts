@@ -1,5 +1,8 @@
 import { DbConnection } from '../module_bindings';
+import type { EventContext } from '../module_bindings';
+import type { Action } from '../module_bindings/types';
 import { logReducerError } from '../reducerErrors';
+import { insertById } from './insertById';
 
 export class Chat {
     private container: HTMLDivElement;
@@ -39,7 +42,7 @@ export class Chat {
         this.messageContainer.style.overflowY = 'auto';
         this.messageContainer.style.padding = '10px';
         this.messageContainer.style.display = 'flex';
-        this.messageContainer.style.flexDirection = 'column-reverse'; // Newest messages at bottom
+        this.messageContainer.style.flexDirection = 'column'; // Oldest first, newest at bottom
 
         // Create input container
         const inputContainer = document.createElement('div');
@@ -86,8 +89,8 @@ export class Chat {
 
     private setupMessageListener() {
         // Listen for new action entries
-        const actionCallback = (_ctx: any, action: any) => {
-            if (action.action_type === 'CHAT_MESSAGE') {
+        const actionCallback = (_ctx: EventContext, action: Action) => {
+            if (action.actionType === 'CHAT_MESSAGE') {
                 this.addMessage(action);
             }
         };
@@ -106,7 +109,7 @@ export class Chat {
         }
     }
 
-    private addMessage(action: any) {
+    private addMessage(action: Action) {
         const messageElement = document.createElement('div');
         messageElement.style.padding = '8px';
         messageElement.style.marginBottom = '5px';
@@ -118,14 +121,20 @@ export class Chat {
         const timestamp = action.timestamp.toDate();
         const timeString = timestamp.toLocaleTimeString();
 
-        // Create message content
-        messageElement.innerHTML = `
-            <div style="font-size: 0.8em; color: #666; margin-bottom: 4px;">${timeString}</div>
-            <div>${action.description}</div>
-        `;
+        // Create message content. Chat text is user input: only ever set it as text.
+        const timeElement = document.createElement('div');
+        timeElement.style.fontSize = '0.8em';
+        timeElement.style.color = '#666';
+        timeElement.style.marginBottom = '4px';
+        timeElement.textContent = timeString;
+        const textElement = document.createElement('div');
+        textElement.textContent = action.description;
+        textElement.style.whiteSpace = 'pre-wrap';
+        textElement.style.overflowWrap = 'anywhere';
+        messageElement.append(timeElement, textElement);
 
-        // Add to message container
-        this.messageContainer.appendChild(messageElement);
+        // Add to message container in id order (subscription rows can arrive in any order)
+        insertById(this.messageContainer, messageElement, action.id);
 
         // Scroll to bottom
         this.messageContainer.scrollTop = this.messageContainer.scrollHeight;
