@@ -1,5 +1,6 @@
 import { DbConnection } from '../module_bindings';
-import { ShapeType } from '../module_bindings/shape_type_type';
+import { logReducerError } from '../reducerErrors';
+import { ShapeType } from '../module_bindings/types';
 import { boardPoint } from '../board';
 
 export class GameSetupTab {
@@ -211,39 +212,39 @@ export class GameSetupTab {
             };
             // Dispatch to correct reducer
             if (whatToAdd === 'unit') {
-                this.dbConnection.reducers.addUnit(
-                    this.game_id,
-                    shapeTypeEnum[shapeType],
+                this.dbConnection.reducers.addUnit({
+                    gameId: this.game_id,
+                    shapeType: shapeTypeEnum[shapeType],
                     size,
-                    colorName,
+                    color: colorName,
                     position
-                );
+                }).catch(logReducerError);
             } else if (whatToAdd === 'terrain') {
                 const traversable = !!form.querySelector('input[name=traversable]') && (form.querySelector('input[name=traversable]') as HTMLInputElement).checked;
-                this.dbConnection.reducers.addTerrain(
-                    this.game_id,
-                    shapeTypeEnum[shapeType],
+                this.dbConnection.reducers.addTerrain({
+                    gameId: this.game_id,
+                    shapeType: shapeTypeEnum[shapeType],
                     size,
-                    colorName,
+                    color: colorName,
                     position,
                     traversable
-                );
+                }).catch(logReducerError);
             } else if (whatToAdd === 'underlay') {
-                this.dbConnection.reducers.addUnderlay(
-                    this.game_id,
-                    shapeTypeEnum[shapeType],
+                this.dbConnection.reducers.addUnderlay({
+                    gameId: this.game_id,
+                    shapeType: shapeTypeEnum[shapeType],
                     size,
-                    colorName,
+                    color: colorName,
                     position
-                );
+                }).catch(logReducerError);
             } else if (whatToAdd === 'overlay') {
-                this.dbConnection.reducers.addOverlay(
-                    this.game_id,
-                    shapeTypeEnum[shapeType],
+                this.dbConnection.reducers.addOverlay({
+                    gameId: this.game_id,
+                    shapeType: shapeTypeEnum[shapeType],
                     size,
-                    colorName,
+                    color: colorName,
                     position
-                );
+                }).catch(logReducerError);
             }
         });
 
@@ -328,7 +329,7 @@ export class GameSetupTab {
         
         clearButton.addEventListener('click', () => {
             if (confirm('Are you sure you want to delete all objects? This action cannot be undone.')) {
-                this.dbConnection.reducers.deleteAll(this.game_id);
+                this.dbConnection.reducers.deleteAll({ gameId: this.game_id }).catch(logReducerError);
                 // Reset delete modes
                 this.deleteMode = false;
                 this.deleteOneMode = false;
@@ -365,7 +366,7 @@ export class GameSetupTab {
         const { x, y } = boardPoint(this.canvas, clientX, clientY);
 
         // Send coordinates to server for deletion
-        this.dbConnection.reducers.deleteAtCoordinates(this.game_id, x, y);
+        this.dbConnection.reducers.deleteAtCoordinates({ gameId: this.game_id, x, y }).catch(logReducerError);
         
         // If in delete one mode, turn it off after one deletion
         if (this.deleteOneMode) {

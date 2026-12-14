@@ -3,62 +3,13 @@
 
 /* eslint-disable */
 /* tslint:disable */
-// @ts-nocheck
 import {
-  AlgebraicType,
-  AlgebraicValue,
-  BinaryReader,
-  BinaryWriter,
-  ConnectionId,
-  DbConnectionBuilder,
-  DbConnectionImpl,
-  Identity,
-  ProductType,
-  ProductTypeElement,
-  SubscriptionBuilderImpl,
-  SumType,
-  SumTypeVariant,
-  TableCache,
-  TimeDuration,
-  Timestamp,
-  deepEqual,
-} from "@clockworklabs/spacetimedb-sdk";
+  TypeBuilder as __TypeBuilder,
+  t as __t,
+  type AlgebraicTypeType as __AlgebraicTypeType,
+  type Infer as __Infer,
+} from "spacetimedb";
 
-import type {
-  CallReducerFlags,
-  DbContext,
-  ErrorContextInterface,
-  Event,
-  EventContextInterface,
-  ReducerEventContextInterface,
-  SubscriptionEventContextInterface,
-} from "@clockworklabs/spacetimedb-sdk";
-
-export type DeleteUnit = {
-  unitId: bigint,
+export default {
+  unitId: __t.u64(),
 };
-
-/**
- * A namespace for generated helper functions.
- */
-export namespace DeleteUnit {
-  /**
-  * A function which returns this type represented as an AlgebraicType.
-  * This function is derived from the AlgebraicType used to generate this type.
-  */
-  export function getTypeScriptAlgebraicType(): AlgebraicType {
-    return AlgebraicType.createProductType([
-      new ProductTypeElement("unitId", AlgebraicType.createU64Type()),
-    ]);
-  }
-
-  export function serialize(writer: BinaryWriter, value: DeleteUnit): void {
-    DeleteUnit.getTypeScriptAlgebraicType().serialize(writer, value);
-  }
-
-  export function deserialize(reader: BinaryReader): DeleteUnit {
-    return DeleteUnit.getTypeScriptAlgebraicType().deserialize(reader);
-  }
-
-}
-

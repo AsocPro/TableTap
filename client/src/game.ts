@@ -1,7 +1,8 @@
 import { Renderer } from "./renderer";
 import { handleInput } from "./input";
 import { DbConnection } from './module_bindings';
-import type { EventContext, Unit, Terrain, Underlay, Overlay, GameState } from './module_bindings';
+import type { EventContext } from './module_bindings';
+import type { Unit, Terrain, Underlay, Overlay, GameState } from './module_bindings/types';
 import { GameSetupTab } from './tabs/GameSetupTab';
 import { ActionsTab } from './tabs/ActionsTab';
 import { ActionLog } from './components/ActionLog';
@@ -43,7 +44,7 @@ export class Game {
         this.game_id = gameId;
         this.dbConnection = DbConnection.builder()
             .withUri(serverUri)
-            .withModuleName('tabletap')
+            .withDatabaseName('tabletap')
             .onConnect((dbConnection, identity, token) => {
 
                 dbConnection.subscriptionBuilder()

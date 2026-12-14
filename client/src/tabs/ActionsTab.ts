@@ -1,4 +1,5 @@
 import { DbConnection } from '../module_bindings';
+import { logReducerError } from '../reducerErrors';
 
 export class ActionsTab {
     private container: HTMLDivElement;
@@ -35,7 +36,7 @@ export class ActionsTab {
         rollButton.style.cursor = 'pointer';
         
         rollButton.addEventListener('click', () => {
-            this.dbConnection.reducers.rollDice(this.game_id);
+            this.dbConnection.reducers.rollDice({ gameId: this.game_id }).catch(logReducerError);
         });
         
         actionsSection.appendChild(rollButton);

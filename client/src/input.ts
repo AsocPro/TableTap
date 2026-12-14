@@ -1,5 +1,6 @@
 import { DbConnection } from './module_bindings';
 import { boardPoint } from './board';
+import { logReducerError } from './reducerErrors';
 
 export function handleInput(
     game_id: bigint,
@@ -51,7 +52,7 @@ export function handleInput(
         lastY = point.y;
 
         // Send mousedown event to server
-        dbConnection.reducers.handleMouseEvent(game_id, "mousedown", point.x, point.y, 0, 0);
+        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mousedown", x: point.x, y: point.y, offsetX: 0, offsetY: 0 }).catch(logReducerError);
     }
 
     function moveUnit(event: MouseEvent | TouchEvent) {
@@ -69,7 +70,7 @@ export function handleInput(
         lastY = point.y;
 
         // Send mousemove event to server
-        dbConnection.reducers.handleMouseEvent(game_id, "mousemove", point.x, point.y, offsetX, offsetY);
+        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mousemove", x: point.x, y: point.y, offsetX: offsetX, offsetY: offsetY }).catch(logReducerError);
     }
 
     function stopMove(event?: Event) {
@@ -77,7 +78,7 @@ export function handleInput(
         if (event instanceof MouseEvent && event.button !== 0) return;
 
         // Send mouseup event to server
-        dbConnection.reducers.handleMouseEvent(game_id, "mouseup", lastX, lastY, 0, 0);
+        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mouseup", x: lastX, y: lastY, offsetX: 0, offsetY: 0 }).catch(logReducerError);
     }
 
     // Mouse events

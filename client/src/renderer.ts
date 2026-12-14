@@ -1,5 +1,5 @@
-import type { GameState, Unit, Terrain, Underlay, Overlay } from "./module_bindings";
-import { ShapeType } from "./module_bindings";
+import type { GameState, Unit, Terrain, Underlay, Overlay } from "./module_bindings/types";
+import { ShapeType } from "./module_bindings/types";
 
 export class Renderer {
     private contexts: {
