@@ -1,5 +1,5 @@
 import { DbConnection } from '../module_bindings';
-import type { Unit } from '../module_bindings/types';
+import type { ShapeRow } from '../renderer';
 import { onCursors, onPlayers, ownConnectionId, type CursorRow, type PlayerRow } from '../net';
 
 // Fraction of the remaining distance a remote cursor travels per frame (cosmetic smoothing)
@@ -15,8 +15,10 @@ interface ShownCursor {
 }
 
 // Top canvas layer that draws the other connections' `cursor` rows: an arrow in the player's
-// color with their name, and a ring around the cursor's `hover_unit`. Positions and hover
-// come from the server; the only local work is interpolating towards the latest row.
+// color with their name, and a ring around the cursor's `hover_shape` (a `scene_shape`).
+// Positions and hover come from the server; the only local work is interpolating towards
+// the latest row. Being the topmost canvas, it is also the board's input surface (input.ts
+// and the delete modes listen on it).
 export class CursorLayer {
     private ctx: CanvasRenderingContext2D;
     private cursors = new Map<string, ShownCursor>();
@@ -29,11 +31,9 @@ export class CursorLayer {
         readonly canvas: HTMLCanvasElement,
         private dbConnection: DbConnection,
         private gameId: bigint,
-        private units: () => Unit[],
+        private shape: (id: bigint) => ShapeRow | undefined,
     ) {
         this.ctx = canvas.getContext('2d')!;
-        // Never intercepts input: pointer events go to the layers below
-        canvas.style.pointerEvents = 'none';
 
         onCursors(dbConnection, {
             insert: (row) => this.upsertCursor(row),
@@ -59,8 +59,8 @@ export class CursorLayer {
         this.requestFrame();
     }
 
-    // Units changed (a hovered unit may have moved)
-    unitsChanged() {
+    // Scene shapes changed (a hovered shape may have moved)
+    shapesChanged() {
         if (this.cursors.size > 0) this.requestFrame();
     }
 
@@ -112,9 +112,9 @@ export class CursorLayer {
 
         // Rings first, so arrows and labels stay on top
         for (const cursor of this.cursors.values()) {
-            if (cursor.row.hoverUnit === undefined) continue;
-            const unit = this.units().find((u) => u.id === cursor.row.hoverUnit);
-            if (unit) this.drawRing(unit, this.colorOf(cursor.row));
+            if (cursor.row.hoverShape === undefined) continue;
+            const shape = this.shape(cursor.row.hoverShape);
+            if (shape) this.drawRing(shape, this.colorOf(cursor.row));
         }
         for (const cursor of this.cursors.values()) {
             const player = this.players.get(cursor.row.identity.toHexString());
@@ -184,29 +184,35 @@ export class CursorLayer {
         ctx.restore();
     }
 
-    // Outline around the unit's bounds: circle and rectangle use their center + size,
-    // lines and polygons the box around their vertices.
-    private drawRing(unit: Unit, color: string) {
-        const center = unit.position[0];
-        if (!center) return;
-        let cx = center.x;
-        let cy = center.y;
+    // Dashed ring around the shape's transformed bounds: a circle around a Circle, otherwise
+    // the circle through the corners of the board-aligned box around the transformed local
+    // bounding box.
+    private drawRing(s: ShapeRow, color: string) {
+        let cx = s.x;
+        let cy = s.y;
         let radius: number;
-        switch (unit.shapeType.tag) {
-            case 'Circle':
-                radius = (unit.size[0] ?? 0) / 2;
-                break;
-            case 'Rectangle':
-                radius = Math.hypot(unit.size[0] ?? 0, unit.size[1] ?? 0) / 2;
-                break;
-            default: {
-                const xs = unit.position.map((p) => p.x);
-                const ys = unit.position.map((p) => p.y);
-                const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-                cx = (minX + maxX) / 2;
-                cy = (minY + maxY) / 2;
-                radius = Math.hypot(maxX - minX, maxY - minY) / 2;
-            }
+        if (s.kind.tag === 'Circle') {
+            radius = (s.w / 2) * s.scale;
+        } else {
+            const local = s.kind.tag === 'Line' || s.kind.tag === 'Polygon'
+                ? s.points
+                : [{ x: -s.w / 2, y: -s.h / 2 }, { x: s.w / 2, y: s.h / 2 }];
+            if (local.length === 0) return;
+            const xs0 = local.map((p) => p.x);
+            const ys0 = local.map((p) => p.y);
+            const [lx0, lx1, ly0, ly1] = [Math.min(...xs0), Math.max(...xs0), Math.min(...ys0), Math.max(...ys0)];
+            const cos = Math.cos(s.rotation);
+            const sin = Math.sin(s.rotation);
+            const corners = [[lx0, ly0], [lx1, ly0], [lx1, ly1], [lx0, ly1]].map(([x, y]) => ({
+                x: s.x + s.scale * (x! * cos - y! * sin),
+                y: s.y + s.scale * (x! * sin + y! * cos),
+            }));
+            const xs = corners.map((p) => p.x);
+            const ys = corners.map((p) => p.y);
+            const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+            cx = (minX + maxX) / 2;
+            cy = (minY + maxY) / 2;
+            radius = Math.hypot(maxX - minX, maxY - minY) / 2;
         }
         const ctx = this.ctx;
         const k = this.unitsPerPixel;

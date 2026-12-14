@@ -1,12 +1,14 @@
-// Network adapter for the step 2 players/presence contract (docs/STEP2_PLAYERS_CONTRACT.md)
-// and the step 3 engine contract (docs/STEP3_ENGINE_CONTRACT.md). This is the only module
-// that touches the `games` owner/ruleset/enforcement columns, the `player`, `cursor`,
+// Network adapter for the step 2 players/presence contract (docs/STEP2_PLAYERS_CONTRACT.md),
+// the step 3 engine contract (docs/STEP3_ENGINE_CONTRACT.md) and the step 4 board columns
+// (the scene tables are in scene.ts). This is the only module that touches the `games`
+// owner/ruleset/enforcement/board columns, the `player`, `cursor`,
 // `ruleset_info` and `override_request` tables, and the lobby, pointer and enforcement
 // reducers. Everything else in the client goes through the functions and types exported here.
 import { DbConnection } from './module_bindings';
 import type { EventContext } from './module_bindings';
 import type { Identity, ConnectionId } from 'spacetimedb';
 import { logReducerError } from './reducerErrors';
+import type { BoardSize } from './board';
 import type {
     Game, Player, Cursor, RulesetInfo, OverrideRequest, RulesetKind, EnforcementMode,
 } from './module_bindings/types';
@@ -187,6 +189,16 @@ export function allRulesets(conn: DbConnection): RulesetInfoRow[] {
 export function rulesetLabel(conn: DbConnection, game: GameRow): string {
     const info = allRulesets(conn).find((r) => r.kind.tag === game.ruleset.tag);
     return info?.label ?? game.ruleset.tag;
+}
+
+// The game's board size in board units and its background color (`board_w`, `board_h`,
+// `background`)
+export function boardSize(game: GameRow): BoardSize {
+    return { w: game.boardW, h: game.boardH };
+}
+
+export function boardBackground(game: GameRow): string {
+    return game.background;
 }
 
 export function enforcementName(game: GameRow): EnforcementName {

@@ -1,7 +1,7 @@
 import { DbConnection } from '../module_bindings';
 import { logReducerError } from '../reducerErrors';
 import { ShapeType } from '../module_bindings/types';
-import { boardPoint } from '../board';
+import { boardPoint, type BoardSize } from '../board';
 
 export class GameSetupTab {
     private container: HTMLDivElement;
@@ -14,7 +14,10 @@ export class GameSetupTab {
     private deleteMultipleButton!: HTMLButtonElement;
     private clearButton!: HTMLButtonElement;
 
-    constructor(container: HTMLDivElement, dbConnection: DbConnection, canvas: HTMLCanvasElement, game_id: bigint) {
+    constructor(
+        container: HTMLDivElement, dbConnection: DbConnection, canvas: HTMLCanvasElement, game_id: bigint,
+        private boardSize: () => BoardSize,
+    ) {
         this.container = container;
         this.dbConnection = dbConnection;
         this.canvas = canvas;
@@ -357,7 +360,7 @@ export class GameSetupTab {
     }
 
     private deleteAt(clientX: number, clientY: number) {
-        const point = boardPoint(this.canvas, clientX, clientY);
+        const point = boardPoint(this.canvas, clientX, clientY, this.boardSize());
         // The reducer takes whole board units (u32)
         const x = Math.max(0, Math.round(point.x));
         const y = Math.max(0, Math.round(point.y));

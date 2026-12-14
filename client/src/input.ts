@@ -1,5 +1,5 @@
 import { DbConnection } from './module_bindings';
-import { boardPoint } from './board';
+import { boardPoint, type BoardSize } from './board';
 import { sendPointer, type PointerKind } from './net';
 
 // Never more than one Move per animation frame, and never faster than ~60 Hz even on
@@ -23,6 +23,7 @@ export function handleInput(
     game_id: bigint,
     dbConnection: DbConnection,
     canvas: HTMLCanvasElement,
+    boardSize: () => BoardSize,
     isHistoricalView: () => boolean
 ): () => void {
     const controller = new AbortController();
@@ -64,7 +65,7 @@ export function handleInput(
     }
 
     function track(event: PointerEvent) {
-        const point = boardPoint(canvas, event.clientX, event.clientY);
+        const point = boardPoint(canvas, event.clientX, event.clientY, boardSize());
         lastX = point.x;
         lastY = point.y;
         return point;

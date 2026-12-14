@@ -1,51 +1,42 @@
-import { Renderer } from "./renderer";
+import { drawShape, type ShapeRow } from "./renderer";
 import { handleInput } from "./input";
 import { DbConnection } from './module_bindings';
-import type { EventContext } from './module_bindings';
-import type { Action, GameState } from './module_bindings/types';
 import { GameSetupTab } from './tabs/GameSetupTab';
 import { ActionsTab } from './tabs/ActionsTab';
 import { ActionLog } from './components/ActionLog';
 import { Chat } from './components/Chat';
 import { BoardView } from './components/BoardView';
 import { AppLayout } from './components/AppLayout';
-import { BOARD_WIDTH, BOARD_HEIGHT } from './board';
+import type { BoardSize } from './board';
 import { PlayersTab } from './tabs/PlayersTab';
 import { CursorLayer } from './components/CursorLayer';
 import { OverrideBanner } from './components/OverrideBanner';
-import { findGame, gameQueries, isOwner, onGames, type GameRow } from './net';
+import { Scene } from './scene';
+import { boardBackground, boardSize, findGame, gameQueries, isOwner, onGames, type GameRow } from './net';
+
+// One canvas per `layer` row
+interface LayerCanvas {
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+    dirty: boolean;
+}
 
 export class Game {
     private boardElement: HTMLDivElement;
     private boardView!: BoardView;
-    private canvasLayers: {
-        terrain: HTMLCanvasElement;
-        underlay: HTMLCanvasElement;
-        units: HTMLCanvasElement;
-        overlay: HTMLCanvasElement;
-    };
-    private ctx: {
-        terrain: CanvasRenderingContext2D;
-        underlay: CanvasRenderingContext2D;
-        units: CanvasRenderingContext2D;
-        overlay: CanvasRenderingContext2D;
-    };
-    private dirtyLayers: {
-        terrain: boolean;
-        units: boolean;
-        underlay: boolean;
-        overlay: boolean;
-    }
-    private currentGameState: GameState;
-    private renderer: Renderer;
+    // Board size in board units, from the `games` row
+    private size: BoardSize = { w: 1, h: 1 };
+    private zoom = 1;
+    private layerCanvases = new Map<bigint, LayerCanvas>();
+    private scene: Scene;
     private dbConnection: DbConnection;
     private cursorLayer: CursorLayer;
     private setupTab!: GameSetupTab;
     private playersTab!: PlayersTab;
-    // Id of the action whose snapshot is shown instead of the live board (view-only, local)
-    private selectedAction: bigint | null = null;
-    private actionStates: Map<bigint, GameState> = new Map();
-    private renderScheduled: boolean;
+    private actionLog!: ActionLog;
+    // Id of the snapshot shown instead of the live board (view-only, local)
+    private selectedSnapshot: bigint | null = null;
+    private renderScheduled = false;
     private game_id: bigint;
     private connectionStatus!: HTMLDivElement;
     private stopInput: () => void;
@@ -55,83 +46,65 @@ export class Game {
     constructor(root: HTMLElement, dbConnection: DbConnection, gameId: bigint, private onLeave: () => void) {
         this.game_id = gameId;
         this.dbConnection = dbConnection;
+
+        // The board element holds one canvas per layer plus the cursor canvas on top;
+        // BoardView sizes and scrolls it
+        this.boardElement = document.createElement('div');
+        this.boardElement.className = 'board';
+
+        const initial = findGame(this.dbConnection, this.game_id);
+        if (initial) this.applyBoard(initial);
+
+        // Remote cursors on top of everything. It is also the input surface.
+        this.scene = new Scene(this.dbConnection, this.game_id, {
+            layersChanged: () => this.syncLayers(),
+            layerDirty: (layerId) => this.markLayerDirty(layerId),
+            snapshotChanged: (snapshotId, exists) => {
+                this.actionLog?.snapshotChanged(snapshotId, exists);
+                if (snapshotId === this.selectedSnapshot) this.forceRender();
+            },
+        });
+        this.cursorLayer = new CursorLayer(this.createCanvas(), this.dbConnection, this.game_id,
+            (id) => this.scene.shape(id));
+
+        this.stopInput = handleInput(this.game_id, this.dbConnection, this.cursorLayer.canvas,
+            () => this.size, () => this.selectedSnapshot !== null);
+
+        // Create the tabbed layout and mount it into the app root
+        this.createUI(root);
+
+        // Owner-only UI and the board follow the game's row
+        const gameChanged = (game: GameRow) => {
+            if (game.id !== this.game_id) return;
+            this.applyOwner(game);
+            this.applyBoard(game);
+        };
+        onGames(this.dbConnection, { insert: gameChanged, update: (_old, game) => gameChanged(game) });
+        if (initial) this.applyOwner(initial);
+
         dbConnection.subscriptionBuilder()
             .onApplied(() => {
                 console.log("Subscription applied");
             })
             .subscribe([
-                // TEMPORARY (step 4 server phase A): unit/terrain/underlay/overlay are private
-                // now, so the board shape layers stay empty until the step-4 client renders
-                // layer/scene_shape/my_ui_shape/snapshot_shape.
                 `SELECT * FROM action WHERE game_id = ${this.game_id}`,
+                ...Scene.queries(this.game_id),
                 ...gameQueries(this.game_id),
             ]);
-
-        // Initialize empty game state
-        this.currentGameState = {
-            gameId: this.game_id,
-            terrains: [],
-            units: [],
-            underlays: [],
-            overlays: []
-        };
-
-        // The board element holds all four layers; BoardView sizes and scrolls it
-        this.boardElement = document.createElement('div');
-        this.boardElement.className = 'board';
-
-        // Create the four canvas layers (sized for zoom in onZoomChange)
-        this.canvasLayers = {
-            terrain: this.createCanvasLayer(1),
-            underlay: this.createCanvasLayer(2),
-            units: this.createCanvasLayer(3),
-            overlay: this.createCanvasLayer(4)
-        };
-        // Remote cursors on top of everything (pointer-events: none, so input still hits overlay)
-        this.cursorLayer = new CursorLayer(this.createCanvasLayer(5), this.dbConnection, this.game_id,
-            () => this.currentGameState.units);
-
-        // Get the 2D contexts for each canvas
-        this.ctx = {
-            terrain: this.canvasLayers.terrain.getContext('2d')!,
-            underlay: this.canvasLayers.underlay.getContext('2d')!,
-            units: this.canvasLayers.units.getContext('2d')!,
-            overlay: this.canvasLayers.overlay.getContext('2d')!
-        };
-
-        this.dirtyLayers = {
-          terrain: false,
-          units: false,
-          underlay: false,
-          overlay: false,
-        };
-
-        this.renderScheduled = false;
-
-        // Initialize renderer with empty game state
-        this.renderer = new Renderer(this.ctx);
-
-        // Set up database callbacks
-        this.setupDatabaseCallbacks();
-
-        // Set up input handling
-        this.stopInput = handleInput(this.game_id, this.dbConnection, this.canvasLayers.overlay, () => this.selectedAction !== null);
-
-        // Create the tabbed layout and mount it into the app root
-        this.createUI(root);
-
-        // Owner-only UI follows the game's `owner` column
-        const gameChanged = (game: GameRow) => {
-            if (game.id === this.game_id) this.applyOwner(game);
-        };
-        onGames(this.dbConnection, { insert: gameChanged, update: (_old, game) => gameChanged(game) });
-        const game = findGame(this.dbConnection, this.game_id);
-        if (game) this.applyOwner(game);
     }
 
     private applyOwner(game: GameRow) {
         this.setupTab.setCanClearAll(isOwner(this.dbConnection, game));
         this.playersTab.setGame(game);
+    }
+
+    // Board size and background come from the `games` row
+    private applyBoard(game: GameRow) {
+        this.boardElement.style.background = boardBackground(game);
+        const size = boardSize(game);
+        if (size.w === this.size.w && size.h === this.size.h) return;
+        this.size = size;
+        this.boardView?.setBoardSize(size.w, size.h);
     }
 
     // Connection state shown above the board: a message while the connection is down, null
@@ -147,148 +120,107 @@ export class Game {
         this.stopInput();
     }
 
-    // TEMPORARY (step 4 server phase A): unused until the scene client lands
-    private setupEntityCallbacks<T extends { id: bigint }>(
-        collection: {
-            onInsert: (cb: (ctx: EventContext, row: T) => void) => void;
-            onUpdate: (cb: (ctx: EventContext, oldRow: T, newRow: T) => void) => void;
-            onDelete: (cb: (ctx: EventContext, row: T) => void) => void;
-        },
-        entities: T[],
-        layerName: 'terrain' | 'units' | 'underlay' | 'overlay'
-    ) {
-        const upsertCallback = (_ctx: EventContext, row: T) => {
-            const index = entities.findIndex(e => e.id === row.id);
-            if (index >= 0) {
-                entities[index] = row;
-            } else {
-                entities.push(row);
-            }
-            this.markLayerDirty(layerName);
-        };
-
-        const deleteCallback = (_ctx: EventContext, row: T) => {
-            const index = entities.findIndex(e => e.id === row.id);
-            if (index >= 0) {
-                entities.splice(index, 1); // Remove the item from the array in-place
-                this.markLayerDirty(layerName);
-            }
-        };
-
-        collection.onInsert(upsertCallback);
-        // onUpdate passes (ctx, oldRow, newRow): store the new row
-        collection.onUpdate((ctx, _oldRow, newRow) => upsertCallback(ctx, newRow));
-        collection.onDelete(deleteCallback);
-    }
-
-    private setupDatabaseCallbacks() {
-        // TEMPORARY (step 4 server phase A): the unit/terrain/underlay/overlay tables are
-        // private and no longer in the bindings, so nothing fills the shape mirror.
-
-        // Handle action data to extract game states
-        const actionCallback = (_ctx: EventContext, action: Action) => {
-            if (action.gameState) {
-                this.actionStates.set(action.id, action.gameState);
-            }
-        }
-        this.dbConnection.db.action.onInsert(actionCallback);
-    }
-
-    private createCanvasLayer(zIndex: number): HTMLCanvasElement {
+    private createCanvas(): HTMLCanvasElement {
         const canvas = document.createElement('canvas');
-        canvas.width = BOARD_WIDTH;
-        canvas.height = BOARD_HEIGHT;
-        canvas.style.zIndex = zIndex.toString();
+        this.sizeCanvas(canvas);
         this.boardElement.appendChild(canvas);
         return canvas;
     }
 
-    // Keep the bitmaps sharp at the current zoom and device pixel ratio
-    private onZoomChange(zoom: number) {
+    // Keep the bitmap sharp at the current zoom and device pixel ratio
+    private sizeCanvas(canvas: HTMLCanvasElement) {
         const pixelRatio = window.devicePixelRatio || 1;
-        for (const layer of [...Object.values(this.canvasLayers), this.cursorLayer.canvas]) {
-            layer.width = Math.round(BOARD_WIDTH * zoom * pixelRatio);
-            layer.height = Math.round(BOARD_HEIGHT * zoom * pixelRatio);
+        canvas.width = Math.max(1, Math.round(this.size.w * this.zoom * pixelRatio));
+        canvas.height = Math.max(1, Math.round(this.size.h * this.zoom * pixelRatio));
+    }
+
+    // Bitmap pixels per board unit (includes zoom and device pixel ratio)
+    private get pixelScale() {
+        return this.cursorLayer.canvas.width / this.size.w;
+    }
+
+    // Creates and removes layer canvases to match the `layer` rows, and orders them by
+    // (z, id) in the DOM with the cursor canvas last (on top)
+    private syncLayers() {
+        const layers = this.scene.layerList();
+        const live = new Set(layers.map((l) => l.id));
+        for (const [id, layer] of this.layerCanvases) {
+            if (!live.has(id)) {
+                layer.canvas.remove();
+                this.layerCanvases.delete(id);
+            }
         }
-        this.renderer.setScale(this.canvasLayers.terrain.width / BOARD_WIDTH);
-        this.cursorLayer.setScale(this.canvasLayers.terrain.width / BOARD_WIDTH);
+        for (const l of layers) {
+            let layer = this.layerCanvases.get(l.id);
+            if (!layer) {
+                const canvas = this.createCanvas();
+                canvas.dataset.layer = l.key;
+                layer = { canvas, ctx: canvas.getContext('2d')!, dirty: true };
+                this.layerCanvases.set(l.id, layer);
+            }
+            this.boardElement.insertBefore(layer.canvas, this.cursorLayer.canvas);
+        }
         this.forceRender();
     }
 
-    // The state on screen: the selected history snapshot, or the live mirror
-    private displayedGameState(): GameState {
-        if (this.selectedAction !== null) {
-            return this.actionStates.get(this.selectedAction) ?? this.currentGameState;
-        }
-        return this.currentGameState;
+    private onZoomChange(zoom: number) {
+        this.zoom = zoom;
+        for (const layer of this.layerCanvases.values()) this.sizeCanvas(layer.canvas);
+        this.sizeCanvas(this.cursorLayer.canvas);
+        this.cursorLayer.setScale(this.pixelScale);
+        this.forceRender();
     }
 
-    // Called for live table changes. The live mirror is already updated; while a history
-    // snapshot is shown, nothing is repainted (returning to live repaints every layer).
-    private markLayerDirty(layer: keyof typeof this.dirtyLayers) {
-      if (layer === 'units') this.cursorLayer.unitsChanged();
-      if (this.selectedAction !== null) return;
-      this.dirtyLayers[layer] = true;
-      this.scheduleRender();
+    // Called for live shape changes. While a history snapshot is shown, nothing is
+    // repainted (returning to live repaints every layer).
+    private markLayerDirty(layerId: bigint) {
+        this.cursorLayer.shapesChanged();
+        if (this.selectedSnapshot !== null) return;
+        const layer = this.layerCanvases.get(layerId);
+        if (!layer) return;
+        layer.dirty = true;
+        this.scheduleRender();
     }
 
     private forceRender() {
-        for (const key of Object.keys(this.dirtyLayers)) {
-            this.dirtyLayers[key as keyof typeof this.dirtyLayers] = true;
-        }
+        for (const layer of this.layerCanvases.values()) layer.dirty = true;
         this.scheduleRender();
     }
 
     private scheduleRender() {
-      if (!this.renderScheduled) {
-        this.renderScheduled = true;
-        requestAnimationFrame(() => this.render());
-      }
+        if (!this.renderScheduled) {
+            this.renderScheduled = true;
+            requestAnimationFrame(() => this.render());
+        }
     }
 
     // Draws whatever is displayed at frame time, so a frame scheduled before switching
     // between live and history never paints the wrong state.
     private render() {
-      this.renderScheduled = false;
-      const gameState = this.displayedGameState();
-
-      if (this.dirtyLayers.terrain) {
-        this.renderer.clearLayer('terrain');
-        this.renderer.drawShapes(this.ctx.terrain, gameState.terrains);
-        this.dirtyLayers.terrain = false;
-      }
-      if (this.dirtyLayers.units) {
-        this.renderer.clearLayer('units');
-        this.renderer.drawShapes(this.ctx.units, gameState.units);
-        this.dirtyLayers.units = false;
-      }
-      if (this.dirtyLayers.underlay) {
-        this.renderer.clearLayer('underlay');
-        this.renderer.drawShapes(this.ctx.underlay, gameState.underlays);
-        this.dirtyLayers.underlay = false;
-      }
-      if (this.dirtyLayers.overlay) {
-        this.renderer.clearLayer('overlay');
-        this.renderer.drawShapes(this.ctx.overlay, gameState.overlays);
-        this.dirtyLayers.overlay = false;
-      }
+        this.renderScheduled = false;
+        const scale = this.pixelScale;
+        for (const [layerId, layer] of this.layerCanvases) {
+            if (!layer.dirty) continue;
+            layer.dirty = false;
+            const ctx = layer.ctx;
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
+            ctx.setTransform(scale, 0, 0, scale, 0, 0);
+            const shapes: ShapeRow[] = this.selectedSnapshot !== null
+                ? this.scene.snapshotShapesOn(this.selectedSnapshot, layerId)
+                : this.scene.liveShapes(layerId);
+            for (const s of shapes) drawShape(ctx, s);
+        }
     }
 
-    // Draw from a specific action state instead of live data
-    public drawFromGameState(actionId: bigint | null) {
-        if (actionId === null) {
-            // Reset to live data
-            this.selectedAction = null;
-            this.forceRender();
+    // Show a history snapshot instead of the live board (null: back to live)
+    public showSnapshot(snapshotId: bigint | null) {
+        if (snapshotId !== null && !this.scene.hasSnapshot(snapshotId)) {
+            console.error(`Snapshot ${snapshotId} not found`);
             return;
         }
-
-        if (this.actionStates.has(actionId)) {
-            this.selectedAction = actionId;
-            this.forceRender();
-        } else {
-            console.error(`Action with ID ${actionId} not found`);
-        }
+        this.selectedSnapshot = snapshotId;
+        this.forceRender();
     }
 
     start() {
@@ -303,13 +235,15 @@ export class Game {
         const logContent = document.createElement('div');
         const playersContent = document.createElement('div');
 
-        this.setupTab = new GameSetupTab(setupContent, this.dbConnection, this.canvasLayers.overlay, this.game_id);
+        this.setupTab = new GameSetupTab(setupContent, this.dbConnection, this.cursorLayer.canvas, this.game_id,
+            () => this.size);
         this.playersTab = new PlayersTab(playersContent, this.dbConnection, this.game_id, () => this.onLeave());
         new ActionsTab(actionsContent, this.dbConnection, this.game_id);
         new Chat(chatContent, this.dbConnection, this.game_id);
-        new ActionLog(logContent, this.dbConnection, (actionId) => this.drawFromGameState(actionId));
+        this.actionLog = new ActionLog(logContent, this.dbConnection, (snapshotId) => this.showSnapshot(snapshotId),
+            (snapshotId) => this.scene.hasSnapshot(snapshotId));
 
-        this.boardView = new BoardView(this.boardElement, (zoom) => this.onZoomChange(zoom));
+        this.boardView = new BoardView(this.boardElement, this.size, (zoom) => this.onZoomChange(zoom));
 
         // Connection state and override requests sit above the board
         this.connectionStatus = document.createElement('div');

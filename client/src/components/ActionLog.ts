@@ -6,13 +6,23 @@ const ENTRY_BACKGROUND = 'white';
 const HOVER_BACKGROUND = '#f0f0f0';
 const SELECTED_BACKGROUND = '#e8f5e9';
 
+// Entries whose action has a snapshot (`snapshot_id != 0`) are clickable while that snapshot
+// exists; `onSelect` gets the snapshot id (null = back to the live board).
 export class ActionLog {
     private logViewer!: HTMLDivElement;
     private logEntries!: HTMLDivElement;
     private selectedEntry: HTMLDivElement | null = null;
-    private onSelect: (actionId: bigint | null) => void;
+    private onSelect: (snapshotId: bigint | null) => void;
+    // Log entries by the snapshot they show
+    private entriesBySnapshot = new Map<bigint, HTMLDivElement[]>();
+    private clickable = new WeakSet<HTMLDivElement>();
 
-    constructor(container: HTMLElement, dbConnection: DbConnection, onSelect: (actionId: bigint | null) => void) {
+    constructor(
+        container: HTMLElement,
+        dbConnection: DbConnection,
+        onSelect: (snapshotId: bigint | null) => void,
+        private hasSnapshot: (snapshotId: bigint) => boolean,
+    ) {
         this.onSelect = onSelect;
         this.createLogViewer(container);
         this.setupActionListeners(dbConnection);
@@ -93,25 +103,22 @@ export class ActionLog {
             const content = document.createElement('div');
             content.textContent = `${timeString} - ${action.description}`;
             
-            // If this action has a game state, make it clickable
-            if (action.gameState) {
-                logEntry.style.cursor = 'pointer';
-                logEntry.style.borderLeft = '3px solid #4CAF50';
-                
+            const snapshotId = action.snapshotId;
+            if (snapshotId !== 0n) {
                 logEntry.addEventListener('click', () => {
-                    this.activateGameState(logEntry, action.id);
+                    if (this.clickable.has(logEntry)) this.activateSnapshot(logEntry, snapshotId);
                 });
-
                 logEntry.addEventListener('mouseover', () => {
-                    if (logEntry !== this.selectedEntry) logEntry.style.background = HOVER_BACKGROUND;
+                    if (this.clickable.has(logEntry) && logEntry !== this.selectedEntry) logEntry.style.background = HOVER_BACKGROUND;
                 });
-
                 logEntry.addEventListener('mouseout', () => {
                     if (logEntry !== this.selectedEntry) logEntry.style.background = ENTRY_BACKGROUND;
                 });
-            } else {
-                logEntry.style.borderLeft = '3px solid #ccc';
+                const entries = this.entriesBySnapshot.get(snapshotId) ?? [];
+                entries.push(logEntry);
+                this.entriesBySnapshot.set(snapshotId, entries);
             }
+            this.setClickable(logEntry, snapshotId !== 0n && this.hasSnapshot(snapshotId));
 
             logEntry.appendChild(content);
             insertById(logEntries, logEntry, action.id);
@@ -124,14 +131,30 @@ export class ActionLog {
         }
     }
 
-    private activateGameState(logEntry: HTMLDivElement, actionId: bigint) {
+    // A snapshot appeared or was pruned: its entries become clickable or not. If it was
+    // being shown, the board goes back to live.
+    snapshotChanged(snapshotId: bigint, exists: boolean) {
+        for (const entry of this.entriesBySnapshot.get(snapshotId) ?? []) {
+            this.setClickable(entry, exists);
+            if (!exists && entry === this.selectedEntry) this.resetView();
+        }
+    }
+
+    private setClickable(logEntry: HTMLDivElement, clickable: boolean) {
+        if (clickable) this.clickable.add(logEntry);
+        else this.clickable.delete(logEntry);
+        logEntry.style.cursor = clickable ? 'pointer' : '';
+        logEntry.style.borderLeft = clickable ? '3px solid #4CAF50' : '3px solid #ccc';
+        logEntry.dataset.snapshot = clickable ? 'yes' : 'no';
+    }
+
+    private activateSnapshot(logEntry: HTMLDivElement, snapshotId: bigint) {
         // Move the active state to the selected entry
         this.clearSelection();
         this.selectedEntry = logEntry;
         logEntry.style.background = SELECTED_BACKGROUND;
 
-        // Update game state
-        this.onSelect(actionId);
+        this.onSelect(snapshotId);
     }
 
     private clearSelection() {
