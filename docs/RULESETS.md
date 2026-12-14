@@ -139,6 +139,41 @@ Every table has `game_id` and an index on it. The client subscribes `WHERE game_
 
 Steps 1-2 are worth doing even if multi-ruleset never ships.
 
+## 6. Rules enforcement (generic, every ruleset)
+
+Rulesets never block or allow an action directly. Every action a player proposes goes through one engine path:
+
+```rust
+pub enum Verdict { Allow, Warn(String), Deny(String) }   // the ruleset's judgement
+fn judge(&self, ctx, game, player, proposal: &Proposal) -> Verdict;   // on the Ruleset trait
+```
+
+The engine combines the verdict with the game's `enforcement` setting on `games`:
+
+| Verdict | `Strict` (default for real rulesets) | `Assisted` | `Off` (the `None` ruleset) |
+|---|---|---|---|
+| Allow | apply | apply | apply |
+| Warn | apply, and show the reason | apply, and show the reason | apply |
+| Deny | refuse; offer **"Request override"** | apply, show the reason, log it as an override | apply |
+
+**Override requests make strict mode bearable.**
+- A refused action can be sent to the opponent, or to the game owner acting as referee, as a pending request: "Move X 7.2" (max 6")". One click approves or rejects it.
+- The engine handles this as a single `override_request` table, a panel widget and a log entry. Any ruleset gets it for free.
+
+**Rulesets deny only when they're sure.** A ruleset returns `Deny` only when every rule that could change the answer is implemented. Example: an OPR unit with an unimplemented special rule that might affect movement gets `Warn` instead. Strict mode therefore never blocks a legal move just because some rule hasn't been coded yet.
+
+**Feedback comes before commit.** Movement-range rings, a red ghost when a move is illegal, and the ruler are all server-drawn `scene_shape` rows on a per-player `ui` layer. Players see why a move is illegal while they drag, not afterwards.
+
+**Corrections go through the same path.** Undo-last-action, "apply wound" and "set Shaken" corrections are proposals too. The ruleset judges them, and in strict mode they need the opponent's approval.
+
+### Terrain and asset semantics
+
+There are three layers. The asset library knows nothing about rules (see `ASSETS_AND_EDITOR.md` §2).
+
+1. **Generic physical properties on assets.** `core.blocks_movement`, `core.blocks_los`, `core.difficult`, `core.dangerous`, `core.height` and `core.base_mm` describe *what the thing is*, and any ruleset can read them. Most terrain only needs these.
+2. **Each ruleset maps those to its rules.** For example, OPR derives `opr.cover` from `core.blocks_los` plus height, and Difficult from `core.difficult`. With sensible derivations, generic asset packs work with OPR without any OPR-specific data.
+3. **Namespaced properties only where no generic one fits** (for example `opr.cover: heavy` on a ruin). They can be set in a module manifest, or per placed instance during the ruleset's setup phase. Rulesets ignore namespaces they don't own.
+
 ## Decisions (owner, 2026-12-13)
 
 - **Migrate to SpacetimeDB 2.x first.** Do this before the bug fixes and before the refactor.

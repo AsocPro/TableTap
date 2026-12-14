@@ -176,10 +176,10 @@ Each phase is playable on its own. Phases 0-2 give a correct OPR movement table 
 1. **Army Forge permission.** Ask OPR / the Army Forge developers before calling the undocumented `/api/tts` from a server procedure? Until then, is paste/upload only acceptable?
 2. **Variants.** GFF first, AoFS second: agreed? Are army-scale Grimdark Future / Age of Fantasy in scope at all?
 3. **Rules version.** Track the latest core rules (3.6.1 now) or pin one per game (`opr_game.rules_version`)?
-4. **Strictness.** Hard-enforce by default, or offer an "assisted" mode that warns but allows, plus an owner/referee override ("move this anyway")?
+4. **Strictness. Decided (2026-12-13):** strict by default, using the generic Verdict/enforcement model in `RULESETS.md` §6. That model includes the opponent-approved "Request override", and OPR denies only when every relevant rule is implemented. `Assisted` stays available per game.
 5. **Default board.** 4'×4' per the sheet, or smaller for faster online games? Allow the 2'×2' house deployment?
 6. **Dice trust.** Is `ctx.rng()` enough, or do you want a published per-game seed / commit-reveal so rolls can be audited?
-7. **Terrain tagging.** Should the asset library carry generic key-value tags that OPR reads (needs agreement with its designer), or does the OPR setup phase tag instances?
+7. **Terrain tagging. Proposed:** generic `core.*` properties on assets, which OPR maps to cover and difficult ground. `opr.*` overrides go in manifests or in setup only where no generic property fits. See `RULESETS.md` §6.
 8. **Unknown rules.** Are manual reminders plus a free-form dice widget and an "apply wound / set Shaken" correction tool acceptable for army-book rules?
 9. **Saved lists.** Keep parsed lists per identity (`opr_saved_list`) across games?
 10. **Waiting on the opponent.** Wait indefinitely on `pending_choice`, or apply a default after N seconds?
