@@ -3,10 +3,9 @@
 // tables, and the `create_game` / `join_game` / `pointer` reducers. Everything else in the
 // client goes through the functions and types exported here.
 import { DbConnection } from './module_bindings';
+import type { EventContext } from './module_bindings';
 import type { Identity, ConnectionId } from 'spacetimedb';
 import { logReducerError } from './reducerErrors';
-
-import type { EventContext } from './module_bindings';
 import type { Game, Player, Cursor } from './module_bindings/types';
 import { PointerKind as PointerKindEnum } from './module_bindings/types';
 
