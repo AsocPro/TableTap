@@ -151,7 +151,7 @@ export class Game {
     private setupEntityCallbacks<T extends { id: bigint }>(
         collection: {
             onInsert: (cb: (ctx: EventContext, row: T) => void) => void;
-            onUpdate: (cb: (ctx: EventContext, row: T) => void) => void;
+            onUpdate: (cb: (ctx: EventContext, oldRow: T, newRow: T) => void) => void;
             onDelete: (cb: (ctx: EventContext, row: T) => void) => void;
         },
         entities: T[],
@@ -176,7 +176,8 @@ export class Game {
         };
 
         collection.onInsert(upsertCallback);
-        collection.onUpdate(upsertCallback);
+        // onUpdate passes (ctx, oldRow, newRow): store the new row
+        collection.onUpdate((ctx, _oldRow, newRow) => upsertCallback(ctx, newRow));
         collection.onDelete(deleteCallback);
     }
 
