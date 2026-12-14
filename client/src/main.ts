@@ -216,8 +216,8 @@ document.addEventListener("DOMContentLoaded", () => {
         busy = true;
         setStatus("Joining…");
         try {
-            const gameId = await action(activeConn, name);
-            enterGame(activeConn, gameId);
+            const joined = await action(activeConn, name);
+            enterGame(activeConn, joined);
         } catch (err) {
             setStatus(err instanceof Error ? err.message : String(err), true);
         } finally {

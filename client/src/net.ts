@@ -53,9 +53,18 @@ const RECONNECT_MAX_DELAY_MS = 8000;
 
 // The auth token is kept per server so a reload keeps the same identity (and so the same
 // player rows). A token the server no longer accepts (e.g. an in-memory dev server that was
-// restarted) is dropped and the connection retried once without it.
+// restarted) is dropped and the connection retried once without it. Any other failure (the
+// server is unreachable) keeps the token.
 function tokenKey(serverUri: string) {
     return `tabletap.token.${serverUri}`;
+}
+
+// The SDK's WebSocketTokenError (not exported): the server answered the token exchange with
+// a 4xx status.
+function isTokenRejected(error: unknown): boolean {
+    if (!(error instanceof Error) || error.name !== 'WebSocketTokenError') return false;
+    const status = (error as Error & { status?: number }).status;
+    return status !== undefined && status >= 400 && status < 500;
 }
 
 export interface ConnectHandlers {
@@ -108,7 +117,7 @@ export function connect(serverUri: string, handlers: ConnectHandlers): () => voi
                 }
                 return;
             }
-            if (token !== undefined) {
+            if (token !== undefined && isTokenRejected(error)) {
                 localStorage.removeItem(tokenKey(serverUri));
                 current = build(undefined);
                 return;
