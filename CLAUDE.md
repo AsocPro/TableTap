@@ -59,6 +59,8 @@ Builds use Dagger cache volumes (cargo registry + target, bun install cache), so
 
 Troubleshooting: if `dagger` hangs on "connecting to engine", check `podman logs dagger-engine-*`. On Linux, "failed to mount overlay" / "failed to create bridge dagger0" means the running kernel has no `overlay`/`bridge` modules (typically after a kernel upgrade without reboot) — reboot.
 
+Cache notes: the cargo cache volumes are shared by every checkout/worktree and mounted `LOCKED`, so concurrent builds wait for each other. `build-server` touches `server/src/*.rs` before building, so it always compiles the source it was given (only the `tabletap` crate rebuilds). If **every** build recompiles all crates (~4–5 min), the engine GC is pruning its cache because free disk is below `dagger core engine local-cache min-free-space` (47 GB by default); free disk space.
+
 ## Architecture
 
 ### Data flow

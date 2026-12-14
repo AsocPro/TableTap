@@ -25,12 +25,10 @@ Nothing here blocks new feature work.
 
 ## Possible bug
 
-### 3. Border walls not visible in the terrain
+### 3. Border walls not visible in the terrain — resolved
 - **What:** In the live Playwright test game, the border-wall terrain was not visible on the board.
-- **Status:** Not investigated. It may be a bug in `Renderer`/`board.ts`, or the test game may simply have had no walls.
-- **Likely cause (found 2026-12-13, see `docs/ARCHITECTURE.md`):** `init` seeds game_ids 0 and 1, but the registered games get ids 1 and 2. So game 2 has no walls and no content.
-- **To check:** Start a normal game by hand. Look at the board edges at 100% and at high zoom. If walls are missing, compare with `tabletap-fable`, which draws them.
-- **Update (branch `fix-server-defects`):** `init` now seeds games 1 and 2 under their real ids; a live check showed both games with 3 units and 9 terrain rows (4 of them border walls), and nothing in game 0. Only the visual check at the board edges is left.
+- **Cause:** `init` seeded game_ids 0 and 1 while the registered games got ids 1 and 2, so game 2 had no walls or content. Fixed on `fix-server-defects` (each game is seeded under the id its `games` insert returned).
+- **Verified (2026-12-13, branch `rulesets`, `make dev` + headless Chromium, two identities):** games 1 and 2 each have 3 units and 4 border-wall rows in the DB; the terrain canvas is painted on all four board edges at the fit zoom and when zoomed in (an interior control pixel is empty); after Clear All only the 4 walls remain and are still drawn in both clients. Game 0 is empty.
 
 ## Housekeeping
 
@@ -58,3 +56,15 @@ Nothing here blocks new feature work.
 
 ### 8. Migration of persisted data
 - `selected_unit` was removed (replaced by the private `unit_drag`). 2.x auto-migration removes a table only when it is empty; drag rows are ephemeral, but a persisted database with a leftover row needs `--delete-data` or an emptied table before publishing.
+
+## CI / tooling
+
+### 9. Shared Dagger cargo caches (fixed 2026-12-13)
+- **Problem:** every source tree (other checkouts, git worktrees) shares the cache volumes `tabletap-cargo-target` / `tabletap-cargo-registry`. Cargo decides whether the `tabletap` crate itself is fresh by source mtimes, so a tree whose `server/src` files were older than another tree's last build reused that build's WASM (stale `make bindings` / `make dev` / `make all`). Two concurrent builds also collided unpacking the registry ("File exists").
+- **Fix (`ci/main.go`):** `BuildServer` touches the crate's own `.rs` files inside the container before `cargo build --locked`, so the crate always recompiles from the source given (dependencies stay cached; only `tabletap` rebuilds, ~6 s). The cargo cache volumes are mounted with `CacheSharingModeLocked`, so concurrent builds take turns instead of racing.
+- **Verified:** in one Dagger session, building this tree and then a copy whose `lib.rs` had a probe log line and a 2020 mtime: the second build recompiled only `tabletap` (6.35 s) and its WASM contained the probe.
+- **Side effect:** builds from different trees now run one at a time (a second `make dev` waits for the first one's cargo step).
+
+### 10. Dagger engine prunes its cache on a nearly full disk
+- The engine's GC targets `min-free-space` = 47 GB (`dagger core engine local-cache min-free-space`). With ~14 GB free on `/`, it prunes almost everything after each run (the worker dir was 28 MB), so every `make` recompiles all crates (~4.5 min) and re-downloads rust-std. Not a pipeline bug: free disk space, or lower the engine's GC thresholds in its `engine.toml`, to get caching back.
+
