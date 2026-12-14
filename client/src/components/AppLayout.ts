@@ -20,6 +20,9 @@ export class AppLayout {
     private tabContent: HTMLDivElement;
     private tabs = new Map<string, TabParts>();
     private activeId: string | null = null;
+    // Until the user picks a tab, the first tab is the active one (server panels arrive
+    // after the built-in tabs and go in front of them)
+    private userChose = false;
 
     constructor(board: HTMLElement, tabs: PanelTab[]) {
         this.element = document.createElement('div');
@@ -46,8 +49,8 @@ export class AppLayout {
 
     // Replace the tab list, in the given order. Tabs whose id stays keep their button and pane
     // (content that is still the same element is not re-attached, so focus and typed input
-    // survive). The active tab stays active if its id is still present; otherwise the first tab
-    // becomes active and the mobile sheet closes.
+    // survive). The active tab stays active if the user picked it and its id is still present;
+    // otherwise the first tab becomes active (the mobile sheet closes if the active tab went away).
     setTabs(tabs: readonly PanelTab[]) {
         const next = new Map<string, TabParts>();
         for (const tab of tabs) {
@@ -77,8 +80,11 @@ export class AppLayout {
             else this.tabContent.insertBefore(parts.pane, pane);
         }
 
-        if (this.activeId !== null && next.has(this.activeId)) {
+        if (this.activeId !== null && next.has(this.activeId) && this.userChose) {
             this.activate(this.activeId);
+        } else if (!this.userChose && this.activeId !== null && next.has(this.activeId)) {
+            const first = next.keys().next();
+            this.activate(first.done ? null : first.value);
         } else {
             this.element.classList.remove('sheet-open');
             const first = next.keys().next();
@@ -103,6 +109,7 @@ export class AppLayout {
     }
 
     private onTabClick(id: string) {
+        this.userChose = true;
         const sheetOpen = this.element.classList.contains('sheet-open');
         if (id === this.activeId && sheetOpen) {
             this.element.classList.remove('sheet-open');

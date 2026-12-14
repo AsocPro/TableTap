@@ -1,9 +1,11 @@
 // Network adapter for the step 2 players/presence contract (docs/STEP2_PLAYERS_CONTRACT.md),
-// the step 3 engine contract (docs/STEP3_ENGINE_CONTRACT.md) and the step 4 board columns
-// (the scene tables are in scene.ts). This is the only module that touches the `games`
-// owner/ruleset/enforcement/board columns, the `player`, `cursor`,
-// `ruleset_info` and `override_request` tables, and the lobby, pointer and enforcement
-// reducers. Everything else in the client goes through the functions and types exported here.
+// the step 3 engine contract (docs/STEP3_ENGINE_CONTRACT.md), the step 4 board columns
+// (the scene tables are in scene.ts) and the step 5 UI contract (docs/STEP5_UI_CONTRACT.md).
+// This is the only module that touches the `games` owner/ruleset/enforcement/board columns,
+// the `player`, `cursor`, `ruleset_info`, `override_request` and `log_entry` tables, the
+// `my_panel`/`my_widget` views, and the lobby, pointer, enforcement, `invoke` and
+// `chat_message` reducers. Everything else in the client goes through the functions and
+// types exported here.
 import { DbConnection } from './module_bindings';
 import type { EventContext } from './module_bindings';
 import type { Identity, ConnectionId } from 'spacetimedb';
@@ -11,6 +13,7 @@ import { logReducerError } from './reducerErrors';
 import type { BoardSize } from './board';
 import type {
     Game, Player, Cursor, RulesetInfo, OverrideRequest, RulesetKind, EnforcementMode,
+    Panel, MyWidget, LogEntry,
 } from './module_bindings/types';
 import { PointerKind as PointerKindEnum } from './module_bindings/types';
 
@@ -19,6 +22,10 @@ export type PlayerRow = Player;
 export type CursorRow = Cursor;
 export type RulesetInfoRow = RulesetInfo;
 export type OverrideRequestRow = OverrideRequest;
+export type PanelRow = Panel;
+export type WidgetRow = MyWidget;
+export type LogEntryRow = LogEntry;
+export type LogKindName = LogEntry['kind']['tag'];
 export type PointerKind = 'Down' | 'Move' | 'Up' | 'Cancel';
 export type EnforcementName = EnforcementMode['tag'];
 export type OverrideStatusName = OverrideRequest['status']['tag'];
@@ -236,11 +243,20 @@ export function gameQueries(gameId: bigint): string[] {
         `SELECT * FROM player WHERE game_id = ${gameId}`,
         `SELECT * FROM cursor WHERE game_id = ${gameId}`,
         `SELECT * FROM override_request WHERE game_id = ${gameId}`,
+        `SELECT * FROM my_panel WHERE game_id = ${gameId}`,
+        `SELECT * FROM my_widget WHERE game_id = ${gameId}`,
+        `SELECT * FROM log_entry WHERE game_id = ${gameId}`,
     ];
 }
 
 export function onPlayers(conn: DbConnection, listener: RowListener<PlayerRow>) {
     listen<PlayerRow>(conn.db.player, listener);
+}
+
+// The caller's own `player` row in a game (its `tool` drives the board cursor)
+export function isOwnPlayer(conn: DbConnection, row: PlayerRow): boolean {
+    const me = ownIdentity(conn);
+    return !!me && row.identity.isEqual(me);
 }
 
 export function onCursors(conn: DbConnection, listener: RowListener<CursorRow>) {
@@ -277,4 +293,36 @@ export function resolveOverride(conn: DbConnection, gameId: bigint, requestId: b
 
 export function cancelOverride(conn: DbConnection, gameId: bigint, requestId: bigint): Promise<void> {
     return conn.reducers.cancelOverride({ gameId, requestId });
+}
+
+// ---------- Server-described UI (step 5) ----------
+
+// Rows of the `my_panel` / `my_widget` views (the panels and widgets visible to this
+// identity). Both views have a primary key, so an update arrives as onUpdate.
+export function onPanels(conn: DbConnection, listener: RowListener<PanelRow>) {
+    listen<PanelRow>(conn.db.myPanel, listener);
+}
+
+export function onWidgets(conn: DbConnection, listener: RowListener<WidgetRow>) {
+    listen<WidgetRow>(conn.db.myWidget, listener);
+}
+
+// Runs a widget action. Rejects with the reducer's error ("Action not available", a form
+// validation message, ...).
+export function invoke(conn: DbConnection, gameId: bigint, actionId: string, argsJson: string): Promise<void> {
+    return conn.reducers.invoke({ gameId, actionId, argsJson });
+}
+
+// ---------- Log and chat ----------
+
+export function onLogEntries(conn: DbConnection, listener: RowListener<LogEntryRow>) {
+    listen<LogEntryRow>(conn.db.logEntry, listener);
+}
+
+export function logKind(row: LogEntryRow): LogKindName {
+    return row.kind.tag;
+}
+
+export function sendChat(conn: DbConnection, gameId: bigint, message: string): Promise<void> {
+    return conn.reducers.chatMessage({ gameId, message });
 }

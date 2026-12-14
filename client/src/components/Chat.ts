@@ -1,9 +1,10 @@
 import { DbConnection } from '../module_bindings';
-import type { EventContext } from '../module_bindings';
-import type { Action } from '../module_bindings/types';
+import { logKind, onLogEntries, sendChat, type LogEntryRow } from '../net';
 import { logReducerError } from '../reducerErrors';
 import { insertById } from './insertById';
 
+// Chat tab: this game's `log_entry` rows of kind Chat (the newest MAX_MESSAGES), and a
+// message box that calls `chat_message`. Messages are user input: text only.
 export class Chat {
     private container: HTMLDivElement;
     private dbConnection: DbConnection;
@@ -88,29 +89,27 @@ export class Chat {
     }
 
     private setupMessageListener() {
-        // Listen for new action entries
-        const actionCallback = (_ctx: EventContext, action: Action) => {
-            if (action.actionType === 'CHAT_MESSAGE') {
-                this.addMessage(action);
-            }
-        };
-
-        if (this.dbConnection.db.action) {
-            this.dbConnection.db.action.onInsert(actionCallback);
-        }
+        onLogEntries(this.dbConnection, {
+            insert: (row) => {
+                if (row.gameId === this.game_id && logKind(row) === 'Chat') this.addMessage(row);
+            },
+            delete: (row) => {
+                this.messageContainer.querySelector(`[data-action-id="${row.id}"]`)?.remove();
+            },
+        });
     }
 
     private sendMessage() {
         const message = this.messageInput.value.trim();
         if (message) {
-            // Call the chat_message reducer
-            this.dbConnection.reducers.chatMessage({ gameId: this.game_id, message }).catch(logReducerError);
+            sendChat(this.dbConnection, this.game_id, message).catch(logReducerError);
             this.messageInput.value = '';
         }
     }
 
-    private addMessage(action: Action) {
+    private addMessage(entry: LogEntryRow) {
         const messageElement = document.createElement('div');
+        messageElement.className = 'chat-message';
         messageElement.style.padding = '8px';
         messageElement.style.marginBottom = '5px';
         messageElement.style.backgroundColor = '#f8f9fa';
@@ -118,7 +117,7 @@ export class Chat {
         messageElement.style.maxWidth = '80%';
 
         // Format timestamp
-        const timestamp = action.timestamp.toDate();
+        const timestamp = entry.at.toDate();
         const timeString = timestamp.toLocaleTimeString();
 
         // Create message content. Chat text is user input: only ever set it as text.
@@ -128,13 +127,13 @@ export class Chat {
         timeElement.style.marginBottom = '4px';
         timeElement.textContent = timeString;
         const textElement = document.createElement('div');
-        textElement.textContent = action.description;
+        textElement.textContent = entry.text;
         textElement.style.whiteSpace = 'pre-wrap';
         textElement.style.overflowWrap = 'anywhere';
         messageElement.append(timeElement, textElement);
 
         // Add to message container in id order (subscription rows can arrive in any order)
-        insertById(this.messageContainer, messageElement, action.id);
+        insertById(this.messageContainer, messageElement, entry.id);
 
         // Scroll to bottom
         this.messageContainer.scrollTop = this.messageContainer.scrollHeight;

@@ -60,11 +60,11 @@ const CONTRACT_EXAMPLE = `{ "v": 1, "submit": "Add", "fields": [
     equal('example: terrain args', args.ok && args.json, '{"layer":"terrain","traversable":true}');
 }
 
-// ---------- None "Add shape" (STEP5 None table), matching tabs/GameSetupTab.ts ----------
+// ---------- None "Add shape" (STEP5 None table), matching the old setup tab; size/width/height/thickness min 1 as on the server (clarification 7) ----------
 
 const shapeIn = (...shapes: string[]) => ({ field: 'shape', in: shapes });
-const coord = (id: string, def: number, max: number, show: object) =>
-    ({ id, type: 'number', label: id, default: def, min: 0, max, step: 1, integer: true, show_if: show });
+const coord = (id: string, def: number, max: number, show: object, min = 0) =>
+    ({ id, type: 'number', label: id, default: def, min, max, step: 1, integer: true, show_if: show });
 const BOARD_W = 600;
 const BOARD_H = 400;
 const BOARD_MAX = Math.max(BOARD_W, BOARD_H);
@@ -88,10 +88,10 @@ export const NONE_ADD_SHAPE_SCHEMA = {
         coord('y2', 200, BOARD_H, LINE_POLY),
         coord('x3', 300, BOARD_W, shapeIn('Polygon')),
         coord('y3', 300, BOARD_H, shapeIn('Polygon')),
-        coord('size', 28, BOARD_MAX, shapeIn('Circle')),
-        coord('width', 100, BOARD_MAX, shapeIn('Rectangle')),
-        coord('height', 50, BOARD_MAX, shapeIn('Rectangle')),
-        coord('thickness', 1, BOARD_MAX, LINE_POLY),
+        coord('size', 28, BOARD_MAX, shapeIn('Circle'), 1),
+        coord('width', 100, BOARD_MAX, shapeIn('Rectangle'), 1),
+        coord('height', 50, BOARD_MAX, shapeIn('Rectangle'), 1),
+        coord('thickness', 1, BOARD_MAX, LINE_POLY, 1),
         { id: 'color', type: 'color', label: 'color', default: '#3498db' },
         { id: 'traversable', type: 'checkbox', label: 'Traversable', default: false, show_if: { field: 'layer', in: ['terrain'] } },
     ],
@@ -101,7 +101,7 @@ export const NONE_ADD_SHAPE_SCHEMA = {
     const schema = parsed(JSON.stringify(NONE_ADD_SHAPE_SCHEMA));
     const values = initialValues(schema);
 
-    // GameSetupTab.generateFields(): the field set per shape, in the same order, after the two selects
+    // The old setup tab's generateFields(): the field set per shape, in the same order, after the two selects
     const expected: Record<string, string[]> = {
         Circle: ['x', 'y', 'size', 'color'],
         Rectangle: ['x', 'y', 'width', 'height', 'color'],
@@ -118,7 +118,7 @@ export const NONE_ADD_SHAPE_SCHEMA = {
         }
     }
 
-    // GameSetupTab defaults
+    // The old setup tab's defaults
     const fresh = initialValues(schema);
     const circle = buildArgs(schema, fresh);
     equal('none add: default Circle unit args', circle.ok && circle.args,
@@ -149,6 +149,12 @@ export const NONE_ADD_SHAPE_SCHEMA = {
     check('none add: x = -5 rejected', !neg.ok && neg.fieldId === 'x', neg);
     v['x'] = '601';
     check('none add: x above board width rejected', !buildArgs(schema, v).ok);
+    {
+        const zero = initialValues(schema);
+        zero['size'] = '0';
+        const r = buildArgs(schema, zero);
+        check('none add: size 0 rejected (min 1, as on the server)', !r.ok && r.fieldId === 'size', r);
+    }
     v['x'] = '12.5';
     check('none add: non-integer rejected', !buildArgs(schema, v).ok);
     v['x'] = '';

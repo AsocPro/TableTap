@@ -1,18 +1,29 @@
 import { drawShape, type ShapeRow } from "./renderer";
 import { handleInput } from "./input";
 import { DbConnection } from './module_bindings';
-import { GameSetupTab } from './tabs/GameSetupTab';
-import { ActionsTab } from './tabs/ActionsTab';
 import { ActionLog } from './components/ActionLog';
 import { Chat } from './components/Chat';
 import { BoardView } from './components/BoardView';
-import { AppLayout } from './components/AppLayout';
+import { AppLayout, type PanelTab } from './components/AppLayout';
+import { WidgetPanel } from './components/WidgetPanel';
 import type { BoardSize } from './board';
 import { PlayersTab } from './tabs/PlayersTab';
 import { CursorLayer } from './components/CursorLayer';
 import { OverrideBanner } from './components/OverrideBanner';
 import { Scene } from './scene';
-import { boardBackground, boardSize, findGame, gameQueries, isOwner, onGames, type GameRow } from './net';
+import {
+    boardBackground, boardSize, findGame, gameQueries, invoke, isOwnPlayer, onGames, onPanels, onPlayers, onWidgets,
+    type GameRow, type PanelRow, type PlayerRow, type WidgetRow,
+} from './net';
+
+// Built-in tabs, after the server-described panels (docs/STEP5_UI_CONTRACT.md)
+const BUILTIN_TAB_IDS = new Set(['players', 'chat', 'log']);
+
+// One server-described panel, keyed by `panel.key`
+interface PanelView {
+    panel: PanelRow;
+    view: WidgetPanel;
+}
 
 // One canvas per `layer` row
 interface LayerCanvas {
@@ -31,8 +42,14 @@ export class Game {
     private scene: Scene;
     private dbConnection: DbConnection;
     private cursorLayer: CursorLayer;
-    private setupTab!: GameSetupTab;
     private playersTab!: PlayersTab;
+    private layout!: AppLayout;
+    private builtinTabs: PanelTab[] = [];
+    // `my_panel` / `my_widget` rows of this game, by id
+    private panels = new Map<bigint, PanelRow>();
+    private widgets = new Map<bigint, WidgetRow>();
+    private panelViews = new Map<string, PanelView>();
+    private uiScheduled = false;
     private actionLog!: ActionLog;
     // Id of the snapshot shown instead of the live board (view-only, local)
     private selectedSnapshot: bigint | null = null;
@@ -82,20 +99,99 @@ export class Game {
         onGames(this.dbConnection, { insert: gameChanged, update: (_old, game) => gameChanged(game) });
         if (initial) this.applyOwner(initial);
 
+        // Server-described panels and widgets become tabs (rebuilt once per batch of rows)
+        onPanels(this.dbConnection, {
+            insert: (row) => this.panelChanged(row, true),
+            update: (_old, row) => this.panelChanged(row, true),
+            delete: (row) => this.panelChanged(row, false),
+        });
+        onWidgets(this.dbConnection, {
+            insert: (row) => this.widgetChanged(row, true),
+            update: (_old, row) => this.widgetChanged(row, true),
+            delete: (row) => this.widgetChanged(row, false),
+        });
+
+        // The board cursor is a crosshair while the caller's own `player.tool` is set
+        const playerChanged = (row: PlayerRow) => {
+            if (row.gameId !== this.game_id || !isOwnPlayer(this.dbConnection, row)) return;
+            this.cursorLayer.canvas.style.cursor = row.tool !== '' ? 'crosshair' : '';
+            this.cursorLayer.canvas.dataset.tool = row.tool;
+        };
+        onPlayers(this.dbConnection, { insert: playerChanged, update: (_old, row) => playerChanged(row) });
+
         dbConnection.subscriptionBuilder()
             .onApplied(() => {
                 console.log("Subscription applied");
             })
             .subscribe([
-                `SELECT * FROM action WHERE game_id = ${this.game_id}`,
                 ...Scene.queries(this.game_id),
                 ...gameQueries(this.game_id),
             ]);
     }
 
     private applyOwner(game: GameRow) {
-        this.setupTab.setCanClearAll(isOwner(this.dbConnection, game));
         this.playersTab.setGame(game);
+    }
+
+    private panelChanged(row: PanelRow, present: boolean) {
+        if (row.gameId !== this.game_id) return;
+        if (present) this.panels.set(row.id, row);
+        else this.panels.delete(row.id);
+        this.scheduleUi();
+    }
+
+    private widgetChanged(row: WidgetRow, present: boolean) {
+        if (row.gameId !== this.game_id) return;
+        if (present) this.widgets.set(row.id, row);
+        else this.widgets.delete(row.id);
+        this.scheduleUi();
+    }
+
+    // Row callbacks of one transaction arrive back to back (rebuild_ui deletes and re-inserts
+    // every panel and widget), so the tabs are rebuilt once, after the batch.
+    private scheduleUi() {
+        if (this.uiScheduled) return;
+        this.uiScheduled = true;
+        queueMicrotask(() => {
+            this.uiScheduled = false;
+            this.syncPanels();
+        });
+    }
+
+    // Tabs: the visible panels sorted by (order, id), one WidgetPanel each keyed by
+    // `panel.key` (so the active tab and typed form input survive rebuild_ui's new ids),
+    // then Players, Chat and Log.
+    private syncPanels() {
+        const panels = [...this.panels.values()]
+            .filter((p) => !BUILTIN_TAB_IDS.has(p.key))
+            .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        const byKey = new Map<string, PanelRow>();
+        for (const p of panels) if (!byKey.has(p.key)) byKey.set(p.key, p);
+
+        const widgetsByPanel = new Map<bigint, WidgetRow[]>();
+        for (const w of this.widgets.values()) {
+            let list = widgetsByPanel.get(w.panelId);
+            if (!list) widgetsByPanel.set(w.panelId, list = []);
+            list.push(w);
+        }
+
+        for (const key of [...this.panelViews.keys()]) {
+            if (!byKey.has(key)) this.panelViews.delete(key);
+        }
+        const tabs: PanelTab[] = [];
+        for (const [key, panel] of byKey) {
+            let pv = this.panelViews.get(key);
+            if (!pv) {
+                const view = new WidgetPanel((actionId, argsJson) => invoke(this.dbConnection, this.game_id, actionId, argsJson));
+                view.element.dataset.panelKey = key;
+                pv = { panel, view };
+                this.panelViews.set(key, pv);
+            }
+            pv.panel = panel;
+            pv.view.setWidgets(widgetsByPanel.get(panel.id) ?? []);
+            tabs.push({ id: key, label: panel.label, content: pv.view.element });
+        }
+        this.layout.setTabs([...tabs, ...this.builtinTabs]);
     }
 
     // Board size and background come from the `games` row
@@ -228,20 +324,15 @@ export class Game {
     }
 
     private createUI(root: HTMLElement) {
-        // Each auxiliary section gets its own tab
-        const setupContent = document.createElement('div');
-        const actionsContent = document.createElement('div');
+        // Built-in tabs; the server-described panels are added in front of them as rows arrive
         const chatContent = document.createElement('div');
         const logContent = document.createElement('div');
         const playersContent = document.createElement('div');
 
-        this.setupTab = new GameSetupTab(setupContent, this.dbConnection, this.cursorLayer.canvas, this.game_id,
-            () => this.size);
         this.playersTab = new PlayersTab(playersContent, this.dbConnection, this.game_id, () => this.onLeave());
-        new ActionsTab(actionsContent, this.dbConnection, this.game_id);
         new Chat(chatContent, this.dbConnection, this.game_id);
-        this.actionLog = new ActionLog(logContent, this.dbConnection, (snapshotId) => this.showSnapshot(snapshotId),
-            (snapshotId) => this.scene.hasSnapshot(snapshotId));
+        this.actionLog = new ActionLog(logContent, this.dbConnection, this.game_id,
+            (snapshotId) => this.showSnapshot(snapshotId), (snapshotId) => this.scene.hasSnapshot(snapshotId));
 
         this.boardView = new BoardView(this.boardElement, this.size, (zoom) => this.onZoomChange(zoom));
 
@@ -255,16 +346,15 @@ export class Game {
         boardColumn.className = 'board-column';
         boardColumn.append(this.connectionStatus, overrides.element, this.boardView.element);
 
-        const layout = new AppLayout(boardColumn, [
-            { id: 'setup', label: 'Setup', content: setupContent },
-            { id: 'actions', label: 'Actions', content: actionsContent },
+        this.builtinTabs = [
+            { id: 'players', label: 'Players', content: playersContent },
             { id: 'chat', label: 'Chat', content: chatContent },
             { id: 'log', label: 'Log', content: logContent },
-            { id: 'players', label: 'Players', content: playersContent },
-        ]);
+        ];
+        this.layout = new AppLayout(boardColumn, this.builtinTabs);
 
         // Mount the layout, then fit the board to the (now laid-out) view
-        root.appendChild(layout.element);
+        root.appendChild(this.layout.element);
         this.boardView.fit();
     }
 }
