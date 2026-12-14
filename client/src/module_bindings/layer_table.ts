@@ -9,21 +9,11 @@ import {
   type AlgebraicTypeType as __AlgebraicTypeType,
   type Infer as __Infer,
 } from "spacetimedb";
-import {
-  ShapeType,
-  Position,
-} from "./types";
-
 
 export default __t.row({
   id: __t.u64().primaryKey(),
   gameId: __t.u64().name("game_id"),
-  get shapeType() {
-    return ShapeType.name("shape_type");
-  },
-  size: __t.array(__t.u32()),
-  color: __t.string(),
-  get position() {
-    return __t.array(Position);
-  },
+  key: __t.string(),
+  label: __t.string(),
+  z: __t.i32(),
 });

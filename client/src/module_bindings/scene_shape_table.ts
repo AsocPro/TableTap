@@ -10,20 +10,34 @@ import {
   type Infer as __Infer,
 } from "spacetimedb";
 import {
-  ShapeType,
-  Position,
+  ShapeKind,
+  Point2,
 } from "./types";
 
 
 export default __t.row({
   id: __t.u64().primaryKey(),
   gameId: __t.u64().name("game_id"),
-  get shapeType() {
-    return ShapeType.name("shape_type");
+  layerId: __t.u64().name("layer_id"),
+  z: __t.i32(),
+  get kind() {
+    return ShapeKind;
   },
-  size: __t.array(__t.u32()),
-  color: __t.string(),
-  get position() {
-    return __t.array(Position);
+  x: __t.f32(),
+  y: __t.f32(),
+  rotation: __t.f32(),
+  scale: __t.f32(),
+  get points() {
+    return __t.array(Point2);
   },
+  w: __t.f32(),
+  h: __t.f32(),
+  fill: __t.string(),
+  stroke: __t.string(),
+  strokeWidth: __t.f32().name("stroke_width"),
+  opacity: __t.f32(),
+  text: __t.string(),
+  font: __t.string(),
+  entity: __t.u64(),
+  hittable: __t.bool(),
 });

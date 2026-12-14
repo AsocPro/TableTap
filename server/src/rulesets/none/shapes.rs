@@ -5,7 +5,11 @@ use spacetimedb::ReducerContext;
 
 use super::tables::*;
 use crate::engine::geometry::{point_in_polygon, polygon_shape, segment_dist_sq};
-use crate::engine::{BOARD_HEIGHT, BOARD_WIDTH};
+
+/// The None board is 600×400: the border walls, shape validation and drag clamping use this
+/// size (games created by this ruleset always have `board_w`/`board_h` = 600/400).
+pub const BOARD_WIDTH: u32 = 600;
+pub const BOARD_HEIGHT: u32 = 400;
 
 /// Most vertices accepted for one shape (polygons are triangulated on every collision check).
 const MAX_VERTICES: usize = 64;

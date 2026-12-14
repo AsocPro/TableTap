@@ -241,6 +241,7 @@ pub fn roll_dice(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
             overlays: ctx.db.overlay().game_id().filter(&game_id).collect(),
             game_id,
         }),
+        snapshot_id: 0,
     });
     Ok(())
 }

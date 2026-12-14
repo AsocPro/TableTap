@@ -12,6 +12,7 @@ use engine::auth::set_online;
 use engine::ruleset::{ruleset, sync_ruleset_info, Ruleset};
 use engine::tables::*;
 use engine::types::{EnforcementMode, RulesetKind};
+use engine::{DEFAULT_BACKGROUND, DEFAULT_BOARD_H, DEFAULT_BOARD_W};
 
 // SpacetimeDB 2.x converts canonical names by default (snake_case tables and
 // columns, camelCase enum variants). Keep the 1.x names verbatim so existing
@@ -33,8 +34,12 @@ pub fn init(ctx: &ReducerContext) -> Result<(), String> {
             created_at: ctx.timestamp,
             ruleset: RulesetKind::None,
             enforcement: EnforcementMode::Off,
+            board_w: DEFAULT_BOARD_W,
+            board_h: DEFAULT_BOARD_H,
+            background: DEFAULT_BACKGROUND.to_string(),
         });
-        // Demo content first, then the walls, so row ids match step 2.
+        // Demo content first, then the walls, so row ids match step 2. `setup` also builds the
+        // scene (`rebuild_scene`).
         rulesets::none::seed::seed_demo(ctx, game.id);
         rulesets::none::NONE.setup(ctx, &game)?;
     }
