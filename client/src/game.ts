@@ -1,8 +1,6 @@
 import { drawShape, type ShapeRow } from "./renderer";
 import { handleInput } from "./input";
 import { DbConnection } from './module_bindings';
-import { GameSetupTab } from './tabs/GameSetupTab';
-import { ActionsTab } from './tabs/ActionsTab';
 import { ActionLog } from './components/ActionLog';
 import { Chat } from './components/Chat';
 import { BoardView } from './components/BoardView';
@@ -12,7 +10,7 @@ import { PlayersTab } from './tabs/PlayersTab';
 import { CursorLayer } from './components/CursorLayer';
 import { OverrideBanner } from './components/OverrideBanner';
 import { Scene } from './scene';
-import { boardBackground, boardSize, findGame, gameQueries, isOwner, onGames, type GameRow } from './net';
+import { boardBackground, boardSize, findGame, gameQueries, onGames, type GameRow } from './net';
 
 // One canvas per `layer` row
 interface LayerCanvas {
@@ -31,7 +29,6 @@ export class Game {
     private scene: Scene;
     private dbConnection: DbConnection;
     private cursorLayer: CursorLayer;
-    private setupTab!: GameSetupTab;
     private playersTab!: PlayersTab;
     private actionLog!: ActionLog;
     // Id of the snapshot shown instead of the live board (view-only, local)
@@ -87,14 +84,13 @@ export class Game {
                 console.log("Subscription applied");
             })
             .subscribe([
-                `SELECT * FROM action WHERE game_id = ${this.game_id}`,
+                `SELECT * FROM log_entry WHERE game_id = ${this.game_id}`,
                 ...Scene.queries(this.game_id),
                 ...gameQueries(this.game_id),
             ]);
     }
 
     private applyOwner(game: GameRow) {
-        this.setupTab.setCanClearAll(isOwner(this.dbConnection, game));
         this.playersTab.setGame(game);
     }
 
@@ -229,16 +225,11 @@ export class Game {
 
     private createUI(root: HTMLElement) {
         // Each auxiliary section gets its own tab
-        const setupContent = document.createElement('div');
-        const actionsContent = document.createElement('div');
         const chatContent = document.createElement('div');
         const logContent = document.createElement('div');
         const playersContent = document.createElement('div');
 
-        this.setupTab = new GameSetupTab(setupContent, this.dbConnection, this.cursorLayer.canvas, this.game_id,
-            () => this.size);
         this.playersTab = new PlayersTab(playersContent, this.dbConnection, this.game_id, () => this.onLeave());
-        new ActionsTab(actionsContent, this.dbConnection, this.game_id);
         new Chat(chatContent, this.dbConnection, this.game_id);
         this.actionLog = new ActionLog(logContent, this.dbConnection, (snapshotId) => this.showSnapshot(snapshotId),
             (snapshotId) => this.scene.hasSnapshot(snapshotId));
@@ -256,8 +247,6 @@ export class Game {
         boardColumn.append(this.connectionStatus, overrides.element, this.boardView.element);
 
         const layout = new AppLayout(boardColumn, [
-            { id: 'setup', label: 'Setup', content: setupContent },
-            { id: 'actions', label: 'Actions', content: actionsContent },
             { id: 'chat', label: 'Chat', content: chatContent },
             { id: 'log', label: 'Log', content: logContent },
             { id: 'players', label: 'Players', content: playersContent },

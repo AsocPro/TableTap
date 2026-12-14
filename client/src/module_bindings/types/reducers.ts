@@ -6,47 +6,25 @@
 import { type Infer as __Infer } from "spacetimedb";
 
 // Import all reducer arg schemas
-import AddOverlayReducer from "../add_overlay_reducer";
-import AddTerrainReducer from "../add_terrain_reducer";
-import AddUnderlayReducer from "../add_underlay_reducer";
-import AddUnitReducer from "../add_unit_reducer";
 import CancelOverrideReducer from "../cancel_override_reducer";
 import ChatMessageReducer from "../chat_message_reducer";
 import CreateGameReducer from "../create_game_reducer";
-import DeleteAllReducer from "../delete_all_reducer";
-import DeleteAtCoordinatesReducer from "../delete_at_coordinates_reducer";
-import DeleteOverlayReducer from "../delete_overlay_reducer";
-import DeleteTerrainReducer from "../delete_terrain_reducer";
-import DeleteUnderlayReducer from "../delete_underlay_reducer";
-import DeleteUnitReducer from "../delete_unit_reducer";
 import InvokeReducer from "../invoke_reducer";
 import JoinGameReducer from "../join_game_reducer";
 import LeaveGameReducer from "../leave_game_reducer";
 import PointerReducer from "../pointer_reducer";
 import RequestOverrideReducer from "../request_override_reducer";
 import ResolveOverrideReducer from "../resolve_override_reducer";
-import RollDiceReducer from "../roll_dice_reducer";
 import SetEnforcementReducer from "../set_enforcement_reducer";
 
-export type AddOverlayParams = __Infer<typeof AddOverlayReducer>;
-export type AddTerrainParams = __Infer<typeof AddTerrainReducer>;
-export type AddUnderlayParams = __Infer<typeof AddUnderlayReducer>;
-export type AddUnitParams = __Infer<typeof AddUnitReducer>;
 export type CancelOverrideParams = __Infer<typeof CancelOverrideReducer>;
 export type ChatMessageParams = __Infer<typeof ChatMessageReducer>;
 export type CreateGameParams = __Infer<typeof CreateGameReducer>;
-export type DeleteAllParams = __Infer<typeof DeleteAllReducer>;
-export type DeleteAtCoordinatesParams = __Infer<typeof DeleteAtCoordinatesReducer>;
-export type DeleteOverlayParams = __Infer<typeof DeleteOverlayReducer>;
-export type DeleteTerrainParams = __Infer<typeof DeleteTerrainReducer>;
-export type DeleteUnderlayParams = __Infer<typeof DeleteUnderlayReducer>;
-export type DeleteUnitParams = __Infer<typeof DeleteUnitReducer>;
 export type InvokeParams = __Infer<typeof InvokeReducer>;
 export type JoinGameParams = __Infer<typeof JoinGameReducer>;
 export type LeaveGameParams = __Infer<typeof LeaveGameReducer>;
 export type PointerParams = __Infer<typeof PointerReducer>;
 export type RequestOverrideParams = __Infer<typeof RequestOverrideReducer>;
 export type ResolveOverrideParams = __Infer<typeof ResolveOverrideReducer>;
-export type RollDiceParams = __Infer<typeof RollDiceReducer>;
 export type SetEnforcementParams = __Infer<typeof SetEnforcementReducer>;
 

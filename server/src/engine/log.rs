@@ -20,15 +20,3 @@ pub fn log(ctx: &ReducerContext, game_id: u64, actor: Option<Identity>, kind: Lo
         }
     }
 }
-
-/// The `LogKind` of a step-3 `action.action_type` (STEP5 contract mapping table).
-pub fn kind_of_action_type(action_type: &str) -> LogKind {
-    match action_type {
-        "CHAT_MESSAGE" => LogKind::Chat,
-        "DICE_ROLL" => LogKind::Roll,
-        "RULE_WARNING" => LogKind::Warning,
-        "RULE_OVERRIDE" | "OVERRIDE_REQUEST" => LogKind::Override,
-        "SETTINGS" => LogKind::System,
-        _ => LogKind::Action,
-    }
-}

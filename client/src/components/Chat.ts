@@ -1,6 +1,6 @@
 import { DbConnection } from '../module_bindings';
 import type { EventContext } from '../module_bindings';
-import type { Action } from '../module_bindings/types';
+import type { LogEntry } from '../module_bindings/types';
 import { logReducerError } from '../reducerErrors';
 import { insertById } from './insertById';
 
@@ -88,16 +88,14 @@ export class Chat {
     }
 
     private setupMessageListener() {
-        // Listen for new action entries
-        const actionCallback = (_ctx: EventContext, action: Action) => {
-            if (action.actionType === 'CHAT_MESSAGE') {
+        // Listen for new log entries
+        const actionCallback = (_ctx: EventContext, action: LogEntry) => {
+            if (action.kind.tag === 'Chat') {
                 this.addMessage(action);
             }
         };
 
-        if (this.dbConnection.db.action) {
-            this.dbConnection.db.action.onInsert(actionCallback);
-        }
+        this.dbConnection.db.logEntry.onInsert(actionCallback);
     }
 
     private sendMessage() {
@@ -109,7 +107,7 @@ export class Chat {
         }
     }
 
-    private addMessage(action: Action) {
+    private addMessage(action: LogEntry) {
         const messageElement = document.createElement('div');
         messageElement.style.padding = '8px';
         messageElement.style.marginBottom = '5px';
@@ -118,7 +116,7 @@ export class Chat {
         messageElement.style.maxWidth = '80%';
 
         // Format timestamp
-        const timestamp = action.timestamp.toDate();
+        const timestamp = action.at.toDate();
         const timeString = timestamp.toLocaleTimeString();
 
         // Create message content. Chat text is user input: only ever set it as text.
@@ -128,7 +126,7 @@ export class Chat {
         timeElement.style.marginBottom = '4px';
         timeElement.textContent = timeString;
         const textElement = document.createElement('div');
-        textElement.textContent = action.description;
+        textElement.textContent = action.text;
         textElement.style.whiteSpace = 'pre-wrap';
         textElement.style.overflowWrap = 'anywhere';
         messageElement.append(timeElement, textElement);

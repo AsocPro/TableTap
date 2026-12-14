@@ -1,5 +1,5 @@
 import { DbConnection } from '../module_bindings';
-import type { Action } from '../module_bindings/types';
+import type { LogEntry } from '../module_bindings/types';
 import { insertById } from './insertById';
 
 const ENTRY_BACKGROUND = 'white';
@@ -70,19 +70,13 @@ export class ActionLog {
     }
 
     private setupActionListeners(dbConnection: DbConnection) {
-        // Check if action table exists
-        if (!dbConnection.db.action) {
-            console.error('Action table not found');
-            return;
-        }
-
-        // Listen for new action entries
-        dbConnection.db.action.onInsert((_ctx, action) => {
-            this.addLogEntry(action);
+        // Listen for new log entries
+        dbConnection.db.logEntry.onInsert((_ctx, entry) => {
+            this.addLogEntry(entry);
         });
     }
 
-    private addLogEntry(action: Action) {
+    private addLogEntry(action: LogEntry) {
         const logEntries = this.logEntries;
 
         const logEntry = document.createElement('div');
@@ -96,14 +90,14 @@ export class ActionLog {
 
         try {
             // Format timestamp
-            const timestamp = action.timestamp.toDate();
+            const timestamp = action.at.toDate();
             const timeString = timestamp.toLocaleString();
             
             // Create entry content
             const content = document.createElement('div');
-            content.textContent = `${timeString} - ${action.description}`;
+            content.textContent = `${timeString} - ${action.text}`;
             
-            const snapshotId = action.snapshotId;
+            const snapshotId = action.snapshotId ?? 0n;
             if (snapshotId !== 0n) {
                 logEntry.addEventListener('click', () => {
                     if (this.clickable.has(logEntry)) this.activateSnapshot(logEntry, snapshotId);
