@@ -124,6 +124,31 @@ Declare both views with `primary_key = id` (see the STEP4 spike results), so tha
   - color → `#rrggbb`
 - Every visible field is required. A text field may be `""`.
 
+### Clarifications (2026-12-14, matched by the client's `formSchema.ts`; the server must match)
+1. **`show_if` pointing at a field that doesn't exist:** the dependent field is hidden. The whole form is not rejected.
+2. **`show_if` chains:** if field A depends on field B and B is hidden, A is hidden too. A cycle hides every field in it.
+3. **Missing defaults:**
+
+   | Field type | Default |
+   |---|---|
+   | select | first option |
+   | checkbox | false |
+   | text | `""` |
+   | color | `#000000` |
+   | number | 0, clamped to `min`/`max` |
+
+   A missing `label` falls back to the field id. A missing `submit` falls back to the widget label.
+4. **`max_len`** counts Unicode code points, the same as Rust `chars().count()`.
+5. **Colors:** the client sends lowercase `#rrggbb`. The server accepts either case and stores lowercase.
+6. **Order of checks:** the client sends form fields only, never the widget's fixed `args_json`. Validate the submitted args against `fields_json` (including the "no unknown keys" rule) *before* merging the fixed args.
+7. **Bounds for the None "Add shape" form:**
+   - `x` and its numbered variants: 0..=board_w.
+   - `y` and its numbered variants: 0..=board_h.
+   - `size`, `width`, `height`, `thickness`: 1..=board_w.
+   - Labels match GameSetupTab: "Add type", "Shape Type", and otherwise the old field labels.
+8. **Help text:** `text` on a widget other than Text is rendered as help text under that widget.
+9. **Tab ids:** the client keys tabs by `panel.key`, which must be unique per game.
+
 ## Reducers
 
 | Reducer | Who | Effect |
