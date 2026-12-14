@@ -1,6 +1,6 @@
 # Supporting multiple games / rulesets: design proposal
 
-Status: **proposal, nothing implemented.** It is based on a review of the server, the client, the sibling checkouts (none of them has prior art), and the SpacetimeDB 1.12 crate sources.
+Status: **proposal, nothing implemented.** It is based on a review of the server, the client, the sibling checkouts (none of them has prior art), and the SpacetimeDB 1.12 crate sources. (The project has since moved to SpacetimeDB 2.18; version-specific notes below are updated.)
 
 ## TL;DR
 
@@ -78,7 +78,7 @@ The ruleset owns everything that has a meaning in the game, for example:
 
 ```
 client pointer event ──(throttled ~30Hz, absolute coords)──► pointer(game_id, kind, x, y, button, buttons, mods, pointer_id)
-  engine: player = auth(ctx.sender, game_id)?
+  engine: player = auth(ctx.sender(), game_id)?
           cursor row upsert (x, y, buttons, updated_at)          ← other players see it
           hit = hit_test(game, x, y)  → cursor.hover = hit        ← hover is server state
           ruleset(game.ruleset).on_pointer(ctx, game, player, ev, hit)
@@ -130,10 +130,10 @@ Every table has `game_id` and an index on it. The client subscribes `WHERE game_
    - Use absolute coordinates in `handle_mouse_event`.
    - Make the `selected_unit` table per player.
    - Fill in `identity_connected`/`identity_disconnected`.
-   - Pin `spacetimedb = "=1.12.0"` and upgrade the client SDK.
-2. **Players and presence.** Add `player` and `cursor` tables, plus `join_game` and `create_game(name, ruleset)`. Check `ctx.sender` in every reducer. Render other players' cursors.
+   - ~~Pin the crate and upgrade the client SDK.~~ Done: migrated to SpacetimeDB 2.18.0 (crate, CLI and `spacetimedb` npm package pinned exactly).
+2. **Players and presence.** Add `player` and `cursor` tables, plus `join_game` and `create_game(name, ruleset)`. Check `ctx.sender()` in every reducer. Render other players' cursors.
 3. **Extract the engine.** Split `lib.rs` into `engine/` and `rulesets/sandbox/`. Add `RulesetKind::Sandbox`, the trait and dispatch. Behavior should not change.
-4. **Generic scene.** Add `layer` and `scene_shape`. The sandbox projects its tables into them, and the client switches to rendering `scene_shape`. Keep the old tables until nothing reads them, then leave them empty, because 1.12 can't drop tables.
+4. **Generic scene.** Add `layer` and `scene_shape`. The sandbox projects its tables into them, and the client switches to rendering `scene_shape`. Keep the old tables until nothing reads them, then empty them. 2.x auto-migration can remove a table once it is empty.
 5. **Server-described UI.** Add `panel`/`widget` and an `invoke(game_id, action_id, args_json)` reducer, and move the setup form and dice to the sandbox. This is where the client stops knowing anything about specific games.
 6. **Second ruleset.** Build it to prove the seams hold. Pick something with different interaction (click to select, then click a destination, with legal-move highlights).
 

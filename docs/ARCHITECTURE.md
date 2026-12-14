@@ -7,7 +7,7 @@ direction is in [RULESETS.md](RULESETS.md); the rules to follow are in
 ## Overview
 
 ```
- browser (client/)                          SpacetimeDB 1.12 (server/)
+ browser (client/)                          SpacetimeDB 2.18 (server/)
  ─────────────────                          ──────────────────────────
  main.ts  start screen ──► Game ──WebSocket──► reducers (lib.rs)
  input.ts pointer events ─► handleMouseEvent ─┘   │ write
@@ -16,7 +16,7 @@ direction is in [RULESETS.md](RULESETS.md); the rules to follow are in
 ```
 
 - The server is a single Rust file, `server/src/lib.rs` (709 lines). It is compiled to WASM and runs inside SpacetimeDB.
-- The client is TypeScript/Vite. It uses `@clockworklabs/spacetimedb-sdk` 1.0.2, which is deprecated. The current package is `spacetimedb`.
+- The client is TypeScript/Vite. It uses the `spacetimedb` npm package 2.18.0 (migrated from the deprecated `@clockworklabs/spacetimedb-sdk` 1.0.2 on 2026-12-13). Reducers are called with one object argument and return a Promise; failures are logged by `reducerErrors.ts`.
 - The client never changes game state itself. It calls reducers and renders the row changes it is subscribed to.
 - Each game *instance* is scoped by a `game_id` column. There is no concept of a game *type* or ruleset.
 
@@ -42,14 +42,14 @@ Shape encoding:
 
 ### Reducers
 - `init` (337) creates "Game 1" and "Game 2", which get auto-increment ids **1 and 2**. It then seeds demo content into game_ids **0 and 1** (line 350), which is a bug. The seed includes border walls from `border_terrain_lines()`.
-- `identity_connected` / `identity_disconnected` are empty. There is no presence tracking and no cleanup.
+- `identity_connected` / `identity_disconnected` are empty. There is no presence tracking and no cleanup. (2.x no longer generates client bindings for lifecycle reducers.)
 - Editing: `add_*` and `delete_*` for each of the four shape tables, plus `delete_at_coordinates` and `delete_all`.
 - `roll_dice` rolls a d6 and saves a snapshot. `chat_message` adds a log row.
 - `handle_mouse_event(game_id, type: String, x, y, offset_x: u32, offset_y: u32)` (635):
   - **mousedown**: hit-tests units with `find_item_at_point` and inserts a `selected_unit` row.
   - **mousemove**: takes the *first* selected row in the game and adds the client's delta to the unit's position. Two rapier collision checks then run, one against units and one against blocking terrain, and the move is dropped silently if either hits.
   - **mouseup**: clears *every* selection in the game.
-- **No reducer reads `ctx.sender`.** Anyone can change or delete anything in any game.
+- **No reducer reads `ctx.sender()`.** Anyone can change or delete anything in any game.
 
 ### Geometry
 - The `Collidable` trait (51) and `create_shape_obj`/`create_collider` turn shape rows into rapier2d shapes.

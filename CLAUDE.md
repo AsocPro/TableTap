@@ -15,14 +15,14 @@ TableTap is a real-time multiplayer tabletop war game built on [SpacetimeDB](htt
 cd server && cargo build
 
 # Publish (deploy) the module to a local SpacetimeDB instance, wiping existing data
-cd server && spacetime publish tabletap --server localhost --delete-data
+cd server && spacetime publish tabletap --server localhost --delete-data=always --yes
 
 # Regenerate TypeScript bindings from the server module, then interactively stage only changed generated files
-spacetime generate --lang typescript --out-dir client/src/module_bindings --project-path server
-git checkout -p client/src/module_bindings/*.ts
+spacetime generate --lang typescript --out-dir client/src/module_bindings --module-path server --yes
+git checkout -p client/src/module_bindings/
 ```
 
-The `update_bindings.sh` script at the repo root runs all three steps in sequence.
+The `update_bindings.sh` script at the repo root runs all three steps in sequence. It needs a local `spacetime` CLI matching the pinned version; without one, use `make bindings`.
 
 ### Client (TypeScript/Vite)
 
@@ -45,15 +45,17 @@ make dev PERSIST=1          # keep game data between runs (cache volume) instead
 make dev CLIENT_PORT=18080  # remap a host port that is already taken (DB_PORT likewise)
 make check                  # type-check the client (tsc --noEmit)
 make all                    # type-check + build client + build server (what CI should run)
-make bindings               # regenerate client/src/module_bindings, then review with git diff
+make bindings               # regenerate client/src/module_bindings (wipes + rewrites the dir), then review with git diff
 make build-client | build-server   # export ./dist or ./tabletap.wasm
 ```
 
 These are thin wrappers over `dagger -m ci call <function>`; the source directory defaults to the repo root, so no `--src .` is needed. Functions: `dev`, `build-server`, `build-client`, `check`, `all`, `bindings`.
 
-The `dev` service builds the WASM and client in isolated containers, then starts `spacetimedb-standalone` (v1.12.0, in-memory unless `--persist`), auto-publishes the module, and serves the static client with `python3 -m http.server`. The client defaults to `ws://<page host>:3000`; if you remapped `DB_PORT`, open the URL `make dev` prints (it adds `?server=localhost:<port>`). The client has no hot reload in this flow: re-run `make dev` after client edits (builds are cached, so it is quick after the first run).
+The `dev` service builds the WASM and client in isolated containers, then starts `spacetimedb-standalone` (v2.18.0, in-memory unless `--persist`), auto-publishes the module, and serves the static client with `python3 -m http.server`. The client defaults to `ws://<page host>:3000`; if you remapped `DB_PORT`, open the URL `make dev` prints (it adds `?server=localhost:<port>`). The client has no hot reload in this flow: re-run `make dev` after client edits (builds are cached, so it is quick after the first run).
 
-Builds use Dagger cache volumes (cargo registry + target, bun install cache), so only the first Rust build is slow (several minutes). The `spacetimedb` crate resolves to v1.12.0 which requires rustc ≥ 1.90, so the pipeline uses `rust:latest`. There is no `Cargo.lock` — add one for reproducible builds.
+Builds use Dagger cache volumes (cargo registry + target, bun install cache), so only the first Rust build is slow (several minutes). `make bindings` generates from the compiled WASM (`spacetime generate --bin-path`), so it shares the `build-server` cache.
+
+**Versions are pinned exactly and must move together:** SpacetimeDB **2.18.0** — `spacetimedb = "=2.18.0"` in `server/Cargo.toml`, `"spacetimedb": "2.18.0"` in `client/package.json`, and `spacetimeVersion` (CLI + standalone release) in `ci/main.go`. `server/Cargo.lock` is committed and the WASM is built with `cargo build --locked` on `rust:1.100.1-bookworm` (spacetimedb 2.18 needs rustc ≥ 1.97). After bumping, run `make bindings` and `make all`.
 
 Troubleshooting: if `dagger` hangs on "connecting to engine", check `podman logs dagger-engine-*`. On Linux, "failed to mount overlay" / "failed to create bridge dagger0" means the running kernel has no `overlay`/`bridge` modules (typically after a kernel upgrade without reboot) — reboot.
 
@@ -61,7 +63,7 @@ Troubleshooting: if `dagger` hangs on "connecting to engine", check `podman logs
 
 ### Data flow
 
-All game state lives in SpacetimeDB tables on the server. The client **never mutates state locally** — it calls server reducers and subscribes to table changes via the SpacetimeDB SDK. Mouse drag events are sent to the server reducer `handle_mouse_event`, which runs collision detection server-side using `rapier2d` and updates unit positions.
+All game state lives in SpacetimeDB tables on the server. The client **never mutates state locally** — it calls server reducers and subscribes to table changes via the SpacetimeDB TypeScript SDK (npm package `spacetimedb`). Reducers are called with a single object argument (`conn.reducers.rollDice({ gameId })`) and return a Promise. Mouse drag events are sent to the server reducer `handle_mouse_event`, which runs collision detection server-side using `rapier2d` and updates unit positions.
 
 ### Server (`server/src/lib.rs`)
 
@@ -93,7 +95,8 @@ All shapes share the same `ShapeType` enum (Circle, Rectangle, Line, Polygon, Te
 | `tabs/ActionsTab.ts` | Dice roll button |
 | `components/Chat.ts` | Chat UI (own tab) |
 | `components/ActionLog.ts` | Live action log sidebar |
-| `module_bindings/` | **Auto-generated** by `spacetime generate` — do not edit manually |
+| `reducerErrors.ts` | `logReducerError` — catch handler for fire-and-forget reducer calls (2.x reducer calls return Promises) |
+| `module_bindings/` | **Auto-generated** by `spacetime generate` — do not edit manually. Row/enum types live in `module_bindings/types.ts` |
 
 ### Rendering pipeline
 
@@ -107,13 +110,14 @@ Every table row carries a `game_id: u64`. The client subscribes with per-game SQ
 
 ## Design docs (read before server/client changes)
 
-- `docs/BEST_PRACTICES.md`: rules for new work. The server is authoritative for everything, including cursors, hover, selection and drag. The client only renders subscribed rows and forwards raw input. Also: auth through `ctx.sender`, and the migration rules for 1.12.
+- `docs/BEST_PRACTICES.md`: rules for new work. The server is authoritative for everything, including cursors, hover, selection and drag. The client only renders subscribed rows and forwards raw input. Also: auth through `ctx.sender()`, and the auto-migration rules for SpacetimeDB 2.x.
 - `docs/ARCHITECTURE.md`: how the code works today, plus a list of known defects.
 - `docs/RULESETS.md`: the proposed engine + per-game ruleset design and its migration steps.
 
 ## Important conventions
 
-- `module_bindings/` is generated code — regenerate with `update_bindings.sh` after any server schema change, then selectively stage only the diffs you need.
+- `module_bindings/` is generated code — regenerate with `make bindings` (or `update_bindings.sh` with a local CLI) after any server schema change, then review the diff.
+- The module sets `CASE_CONVERSION_POLICY = CaseConversionPolicy::None` so canonical table/column/variant names stay exactly as in 1.x (`selected_unit`, `game_id`, `Circle`). Tables are declared with `#[spacetimedb::table(accessor = ..., public)]` (2.x syntax; `name =` now overrides the canonical name).
 - The board is fixed at 600×400 px. Border walls are created as `Terrain` line segments in `border_terrain_lines()` on `init`.
 - `position` for Circle and Rectangle stores the **center** point; for Line and Polygon it stores the endpoint/vertex list.
 - Collision checks skip traversable terrain (`traversable: true`) so units can move over grass/open ground but not through walls or obstacles.
