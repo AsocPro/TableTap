@@ -3,73 +3,26 @@
 
 /* eslint-disable */
 /* tslint:disable */
-// @ts-nocheck
 import {
-  AlgebraicType,
-  AlgebraicValue,
-  BinaryReader,
-  BinaryWriter,
-  ConnectionId,
-  DbConnectionBuilder,
-  DbConnectionImpl,
-  Identity,
-  ProductType,
-  ProductTypeElement,
-  SubscriptionBuilderImpl,
-  SumType,
-  SumTypeVariant,
-  TableCache,
-  TimeDuration,
-  Timestamp,
-  deepEqual,
-} from "@clockworklabs/spacetimedb-sdk";
+  TypeBuilder as __TypeBuilder,
+  t as __t,
+  type AlgebraicTypeType as __AlgebraicTypeType,
+  type Infer as __Infer,
+} from "spacetimedb";
 
-import type {
-  CallReducerFlags,
-  DbContext,
-  ErrorContextInterface,
-  Event,
-  EventContextInterface,
-  ReducerEventContextInterface,
-  SubscriptionEventContextInterface,
-} from "@clockworklabs/spacetimedb-sdk";
+import {
+  ShapeType,
+  Position,
+} from "./types";
 
-import { Position as __Position } from "./position_type";
-import { ShapeType as __ShapeType } from "./shape_type_type";
-
-export type AddUnit = {
-  gameId: bigint,
-  shapeType: __ShapeType,
-  size: number[],
-  color: string,
-  position: __Position[],
+export default {
+  gameId: __t.u64(),
+  get shapeType() {
+    return ShapeType;
+  },
+  size: __t.array(__t.u32()),
+  color: __t.string(),
+  get position() {
+    return __t.array(Position);
+  },
 };
-
-/**
- * A namespace for generated helper functions.
- */
-export namespace AddUnit {
-  /**
-  * A function which returns this type represented as an AlgebraicType.
-  * This function is derived from the AlgebraicType used to generate this type.
-  */
-  export function getTypeScriptAlgebraicType(): AlgebraicType {
-    return AlgebraicType.createProductType([
-      new ProductTypeElement("gameId", AlgebraicType.createU64Type()),
-      new ProductTypeElement("shapeType", __ShapeType.getTypeScriptAlgebraicType()),
-      new ProductTypeElement("size", AlgebraicType.createArrayType(AlgebraicType.createU32Type())),
-      new ProductTypeElement("color", AlgebraicType.createStringType()),
-      new ProductTypeElement("position", AlgebraicType.createArrayType(__Position.getTypeScriptAlgebraicType())),
-    ]);
-  }
-
-  export function serialize(writer: BinaryWriter, value: AddUnit): void {
-    AddUnit.getTypeScriptAlgebraicType().serialize(writer, value);
-  }
-
-  export function deserialize(reader: BinaryReader): AddUnit {
-    return AddUnit.getTypeScriptAlgebraicType().deserialize(reader);
-  }
-
-}
-

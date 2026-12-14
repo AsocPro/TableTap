@@ -1,4 +1,5 @@
 import { DbConnection } from '../module_bindings';
+import { logReducerError } from '../reducerErrors';
 
 export class Chat {
     private container: HTMLDivElement;
@@ -100,7 +101,7 @@ export class Chat {
         const message = this.messageInput.value.trim();
         if (message) {
             // Call the chat_message reducer
-            this.dbConnection.reducers.chatMessage(this.game_id, message);
+            this.dbConnection.reducers.chatMessage({ gameId: this.game_id, message }).catch(logReducerError);
             this.messageInput.value = '';
         }
     }

@@ -3,109 +3,24 @@
 
 /* eslint-disable */
 /* tslint:disable */
-// @ts-nocheck
 import {
-  AlgebraicType,
-  AlgebraicValue,
-  BinaryReader,
-  BinaryWriter,
-  ConnectionId,
-  DbConnectionBuilder,
-  DbConnectionImpl,
-  Identity,
-  ProductType,
-  ProductTypeElement,
-  SubscriptionBuilderImpl,
-  SumType,
-  SumTypeVariant,
-  TableCache,
-  TimeDuration,
-  Timestamp,
-  deepEqual,
-} from "@clockworklabs/spacetimedb-sdk";
+  TypeBuilder as __TypeBuilder,
+  t as __t,
+  type AlgebraicTypeType as __AlgebraicTypeType,
+  type Infer as __Infer,
+} from "spacetimedb";
+import {
+  GameState,
+} from "./types";
 
-import type {
-  CallReducerFlags,
-  DbContext,
-  ErrorContextInterface,
-  Event,
-  EventContextInterface,
-  ReducerEventContextInterface,
-  SubscriptionEventContextInterface,
-} from "@clockworklabs/spacetimedb-sdk";
-import { Action } from "./action_type";
-import { GameState as __GameState } from "./game_state_type";
 
-import type { EventContext, Reducer, RemoteReducers, RemoteTables } from ".";
-
-/**
- * Table handle for the table `action`.
- *
- * Obtain a handle from the [`action`] property on [`RemoteTables`],
- * like `ctx.db.action`.
- *
- * Users are encouraged not to explicitly reference this type,
- * but to directly chain method calls,
- * like `ctx.db.action.on_insert(...)`.
- */
-export class ActionTableHandle {
-  tableCache: TableCache<Action>;
-
-  constructor(tableCache: TableCache<Action>) {
-    this.tableCache = tableCache;
-  }
-
-  count(): number {
-    return this.tableCache.count();
-  }
-
-  iter(): Iterable<Action> {
-    return this.tableCache.iter();
-  }
-  /**
-   * Access to the `id` unique index on the table `action`,
-   * which allows point queries on the field of the same name
-   * via the [`ActionIdUnique.find`] method.
-   *
-   * Users are encouraged not to explicitly reference this type,
-   * but to directly chain method calls,
-   * like `ctx.db.action.id().find(...)`.
-   *
-   * Get a handle on the `id` unique index on the table `action`.
-   */
-  id = {
-    // Find the subscribed row whose `id` column value is equal to `col_val`,
-    // if such a row is present in the client cache.
-    find: (col_val: bigint): Action | undefined => {
-      for (let row of this.tableCache.iter()) {
-        if (deepEqual(row.id, col_val)) {
-          return row;
-        }
-      }
-    },
-  };
-
-  onInsert = (cb: (ctx: EventContext, row: Action) => void) => {
-    return this.tableCache.onInsert(cb);
-  }
-
-  removeOnInsert = (cb: (ctx: EventContext, row: Action) => void) => {
-    return this.tableCache.removeOnInsert(cb);
-  }
-
-  onDelete = (cb: (ctx: EventContext, row: Action) => void) => {
-    return this.tableCache.onDelete(cb);
-  }
-
-  removeOnDelete = (cb: (ctx: EventContext, row: Action) => void) => {
-    return this.tableCache.removeOnDelete(cb);
-  }
-
-  // Updates are only defined for tables with primary keys.
-  onUpdate = (cb: (ctx: EventContext, oldRow: Action, newRow: Action) => void) => {
-    return this.tableCache.onUpdate(cb);
-  }
-
-  removeOnUpdate = (cb: (ctx: EventContext, onRow: Action, newRow: Action) => void) => {
-    return this.tableCache.removeOnUpdate(cb);
-  }}
+export default __t.row({
+  id: __t.u64().primaryKey(),
+  gameId: __t.u64().name("game_id"),
+  timestamp: __t.timestamp(),
+  actionType: __t.string().name("action_type"),
+  description: __t.string(),
+  get gameState() {
+    return __t.option(GameState).name("game_state");
+  },
+});

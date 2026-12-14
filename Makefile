@@ -37,5 +37,5 @@ build-server: ## Compile the server module to ./tabletap.wasm
 	$(CALL) build-server export --path ./tabletap.wasm
 
 bindings: ## Regenerate TypeScript bindings from the server module
-	$(CALL) bindings export --path client/src/module_bindings
+	$(CALL) bindings export --path client/src/module_bindings --wipe
 	@echo "Review with: git diff client/src/module_bindings"

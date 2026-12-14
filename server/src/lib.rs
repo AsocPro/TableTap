@@ -2,7 +2,14 @@ use spacetimedb::{ReducerContext, Table};
 use spacetimedb::rand::Rng;
 use spacetimedb::Timestamp;
 use spacetimedb::SpacetimeType;
+use spacetimedb::CaseConversionPolicy;
 use rapier2d::prelude::*;
+
+// SpacetimeDB 2.x converts canonical names by default (snake_case tables and
+// columns, camelCase enum variants). Keep the 1.x names verbatim so existing
+// databases auto-migrate and SQL/subscription queries keep working unchanged.
+#[spacetimedb::settings]
+const CASE_CONVERSION_POLICY: CaseConversionPolicy = CaseConversionPolicy::None;
 
 const BOARD_WIDTH: u32 = 600;
 const BOARD_HEIGHT: u32 = 400;
@@ -57,7 +64,7 @@ trait Collidable {
 }
 
 #[derive(Clone, Debug)]
-#[spacetimedb::table(name = unit, public)]
+#[spacetimedb::table(accessor = unit, public)]
 pub struct Unit {
     #[auto_inc]
     #[primary_key]
@@ -79,7 +86,7 @@ impl Collidable for Unit {
 }
 
 #[derive(Clone, Debug)]
-#[spacetimedb::table(name = terrain, public)]
+#[spacetimedb::table(accessor = terrain, public)]
 pub struct Terrain {
     #[auto_inc]
     #[primary_key]
@@ -110,7 +117,7 @@ pub struct GameState {
     pub game_id: u64,
 }
 
-#[spacetimedb::table(name = action, public)]
+#[spacetimedb::table(accessor = action, public)]
 pub struct Action {
     #[auto_inc]
     #[primary_key]
@@ -123,7 +130,7 @@ pub struct Action {
     game_state: Option<GameState>,
 }
 
-#[spacetimedb::table(name = games, public)]
+#[spacetimedb::table(accessor = games, public)]
 pub struct Game {
     #[auto_inc]
     #[primary_key]
@@ -133,7 +140,7 @@ pub struct Game {
 }
 
 #[derive(Clone, Debug)]
-#[spacetimedb::table(name = underlay, public)]
+#[spacetimedb::table(accessor = underlay, public)]
 pub struct Underlay {
     #[auto_inc]
     #[primary_key]
@@ -147,7 +154,7 @@ pub struct Underlay {
 }
 
 #[derive(Clone, Debug)]
-#[spacetimedb::table(name = overlay, public)]
+#[spacetimedb::table(accessor = overlay, public)]
 pub struct Overlay {
     #[auto_inc]
     #[primary_key]
@@ -696,7 +703,7 @@ pub fn handle_mouse_event(ctx: &ReducerContext, game_id: u64, event_type: String
     }
 }
 
-#[spacetimedb::table(name = selected_unit, public)]
+#[spacetimedb::table(accessor = selected_unit, public)]
 pub struct SelectedUnit {
     #[primary_key]
     id: u64,

@@ -3,110 +3,27 @@
 
 /* eslint-disable */
 /* tslint:disable */
-// @ts-nocheck
 import {
-  AlgebraicType,
-  AlgebraicValue,
-  BinaryReader,
-  BinaryWriter,
-  ConnectionId,
-  DbConnectionBuilder,
-  DbConnectionImpl,
-  Identity,
-  ProductType,
-  ProductTypeElement,
-  SubscriptionBuilderImpl,
-  SumType,
-  SumTypeVariant,
-  TableCache,
-  TimeDuration,
-  Timestamp,
-  deepEqual,
-} from "@clockworklabs/spacetimedb-sdk";
+  TypeBuilder as __TypeBuilder,
+  t as __t,
+  type AlgebraicTypeType as __AlgebraicTypeType,
+  type Infer as __Infer,
+} from "spacetimedb";
+import {
+  ShapeType,
+  Position,
+} from "./types";
 
-import type {
-  CallReducerFlags,
-  DbContext,
-  ErrorContextInterface,
-  Event,
-  EventContextInterface,
-  ReducerEventContextInterface,
-  SubscriptionEventContextInterface,
-} from "@clockworklabs/spacetimedb-sdk";
-import { Overlay } from "./overlay_type";
-import { ShapeType as __ShapeType } from "./shape_type_type";
-import { Position as __Position } from "./position_type";
 
-import type { EventContext, Reducer, RemoteReducers, RemoteTables } from ".";
-
-/**
- * Table handle for the table `overlay`.
- *
- * Obtain a handle from the [`overlay`] property on [`RemoteTables`],
- * like `ctx.db.overlay`.
- *
- * Users are encouraged not to explicitly reference this type,
- * but to directly chain method calls,
- * like `ctx.db.overlay.on_insert(...)`.
- */
-export class OverlayTableHandle {
-  tableCache: TableCache<Overlay>;
-
-  constructor(tableCache: TableCache<Overlay>) {
-    this.tableCache = tableCache;
-  }
-
-  count(): number {
-    return this.tableCache.count();
-  }
-
-  iter(): Iterable<Overlay> {
-    return this.tableCache.iter();
-  }
-  /**
-   * Access to the `id` unique index on the table `overlay`,
-   * which allows point queries on the field of the same name
-   * via the [`OverlayIdUnique.find`] method.
-   *
-   * Users are encouraged not to explicitly reference this type,
-   * but to directly chain method calls,
-   * like `ctx.db.overlay.id().find(...)`.
-   *
-   * Get a handle on the `id` unique index on the table `overlay`.
-   */
-  id = {
-    // Find the subscribed row whose `id` column value is equal to `col_val`,
-    // if such a row is present in the client cache.
-    find: (col_val: bigint): Overlay | undefined => {
-      for (let row of this.tableCache.iter()) {
-        if (deepEqual(row.id, col_val)) {
-          return row;
-        }
-      }
-    },
-  };
-
-  onInsert = (cb: (ctx: EventContext, row: Overlay) => void) => {
-    return this.tableCache.onInsert(cb);
-  }
-
-  removeOnInsert = (cb: (ctx: EventContext, row: Overlay) => void) => {
-    return this.tableCache.removeOnInsert(cb);
-  }
-
-  onDelete = (cb: (ctx: EventContext, row: Overlay) => void) => {
-    return this.tableCache.onDelete(cb);
-  }
-
-  removeOnDelete = (cb: (ctx: EventContext, row: Overlay) => void) => {
-    return this.tableCache.removeOnDelete(cb);
-  }
-
-  // Updates are only defined for tables with primary keys.
-  onUpdate = (cb: (ctx: EventContext, oldRow: Overlay, newRow: Overlay) => void) => {
-    return this.tableCache.onUpdate(cb);
-  }
-
-  removeOnUpdate = (cb: (ctx: EventContext, onRow: Overlay, newRow: Overlay) => void) => {
-    return this.tableCache.removeOnUpdate(cb);
-  }}
+export default __t.row({
+  id: __t.u64().primaryKey(),
+  gameId: __t.u64().name("game_id"),
+  get shapeType() {
+    return ShapeType.name("shape_type");
+  },
+  size: __t.array(__t.u32()),
+  color: __t.string(),
+  get position() {
+    return __t.array(Position);
+  },
+});
