@@ -1,10 +1,18 @@
 import { DbConnection } from '../module_bindings';
+import type { Action } from '../module_bindings/types';
+import { insertById } from './insertById';
+
+const ENTRY_BACKGROUND = 'white';
+const HOVER_BACKGROUND = '#f0f0f0';
+const SELECTED_BACKGROUND = '#e8f5e9';
 
 export class ActionLog {
     private logViewer!: HTMLDivElement;
-    private onSelect: (actionId: number | null) => void;
+    private logEntries!: HTMLDivElement;
+    private selectedEntry: HTMLDivElement | null = null;
+    private onSelect: (actionId: bigint | null) => void;
 
-    constructor(container: HTMLElement, dbConnection: DbConnection, onSelect: (actionId: number | null) => void) {
+    constructor(container: HTMLElement, dbConnection: DbConnection, onSelect: (actionId: bigint | null) => void) {
         this.onSelect = onSelect;
         this.createLogViewer(container);
         this.setupActionListeners(dbConnection);
@@ -28,8 +36,7 @@ export class ActionLog {
         title.style.margin = '0 0 10px 0';
 
         // Create log entries container
-        const logEntries = document.createElement('div');
-        logEntries.id = 'log-entries';
+        this.logEntries = document.createElement('div');
 
         // Create reset button
         const resetButton = document.createElement('button');
@@ -47,7 +54,7 @@ export class ActionLog {
 
         // Assemble the log viewer
         this.logViewer.appendChild(title);
-        this.logViewer.appendChild(logEntries);
+        this.logViewer.appendChild(this.logEntries);
         this.logViewer.appendChild(resetButton);
         container.appendChild(this.logViewer);
     }
@@ -65,9 +72,8 @@ export class ActionLog {
         });
     }
 
-    private addLogEntry(action: any) {
-        const logEntries = document.getElementById('log-entries');
-        if (!logEntries) return;
+    private addLogEntry(action: Action) {
+        const logEntries = this.logEntries;
 
         const logEntry = document.createElement('div');
         logEntry.style.cssText = `
@@ -97,18 +103,18 @@ export class ActionLog {
                 });
 
                 logEntry.addEventListener('mouseover', () => {
-                    logEntry.style.background = '#f0f0f0';
+                    if (logEntry !== this.selectedEntry) logEntry.style.background = HOVER_BACKGROUND;
                 });
 
                 logEntry.addEventListener('mouseout', () => {
-                    logEntry.style.background = 'white';
+                    if (logEntry !== this.selectedEntry) logEntry.style.background = ENTRY_BACKGROUND;
                 });
             } else {
                 logEntry.style.borderLeft = '3px solid #ccc';
             }
 
             logEntry.appendChild(content);
-            logEntries.appendChild(logEntry);
+            insertById(logEntries, logEntry, action.id);
         } catch (error) {
             console.error('Error formatting log entry:', error);
             const errorEntry = document.createElement('div');
@@ -118,26 +124,25 @@ export class ActionLog {
         }
     }
 
-    private activateGameState(logEntry: HTMLDivElement, actionId: number) {
-        // Remove active state from all entries
-        const entries = this.logViewer.querySelectorAll('div[style*="border-left: 3px solid #4CAF50"]');
-        entries.forEach(entry => {
-            (entry as HTMLDivElement).style.background = 'white';
-        });
-
-        // Add active state to selected entry
-        logEntry.style.background = '#e8f5e9';
+    private activateGameState(logEntry: HTMLDivElement, actionId: bigint) {
+        // Move the active state to the selected entry
+        this.clearSelection();
+        this.selectedEntry = logEntry;
+        logEntry.style.background = SELECTED_BACKGROUND;
 
         // Update game state
         this.onSelect(actionId);
     }
 
+    private clearSelection() {
+        if (this.selectedEntry) {
+            this.selectedEntry.style.background = ENTRY_BACKGROUND;
+            this.selectedEntry = null;
+        }
+    }
+
     private resetView() {
-        // Remove active state from all entries
-        const entries = this.logViewer.querySelectorAll('div[style*="border-left: 3px solid #4CAF50"]');
-        entries.forEach(entry => {
-            (entry as HTMLDivElement).style.background = 'white';
-        });
+        this.clearSelection();
 
         // Reset to current state
         this.onSelect(null);
