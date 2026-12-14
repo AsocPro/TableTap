@@ -4,7 +4,7 @@
 use spacetimedb::{ReducerContext, Table};
 
 use super::auth::*;
-use super::chat::log_action;
+use super::log::log;
 use super::ruleset::ruleset;
 use super::tables::*;
 use super::types::*;
@@ -33,7 +33,7 @@ pub fn gate(ctx: &ReducerContext, game: &Game, p: &Player, pr: Proposal) -> Resu
     match ruleset(game.ruleset).judge(ctx, game, p, &pr) {
         Verdict::Allow => Ok(Gate::Proceed),
         Verdict::Warn(reason) => {
-            log_action(ctx, game.id, "RULE_WARNING", format!("{}: {}", pr.summary, reason));
+            log(ctx, game.id, Some(ctx.sender()), LogKind::Warning, format!("{}: {}", pr.summary, reason), None);
             Ok(Gate::Proceed)
         }
         Verdict::Deny(reason) => match game.enforcement {
@@ -42,7 +42,7 @@ pub fn gate(ctx: &ReducerContext, game: &Game, p: &Player, pr: Proposal) -> Resu
                 Ok(Gate::Stopped)
             }
             _ => {
-                log_action(ctx, game.id, "RULE_OVERRIDE", format!("{}: {} (assisted)", pr.summary, reason));
+                log(ctx, game.id, Some(ctx.sender()), LogKind::Override, format!("{}: {} (assisted)", pr.summary, reason), None);
                 Ok(Gate::Proceed)
             }
         },
@@ -128,7 +128,7 @@ pub fn set_enforcement(ctx: &ReducerContext, game_id: u64, mode: EnforcementMode
         return Err("Not the game owner".to_string());
     }
     ctx.db.games().id().update(Game { enforcement: mode, ..game });
-    log_action(ctx, game_id, "SETTINGS", format!("Rules enforcement: {:?}", mode));
+    log(ctx, game_id, Some(ctx.sender()), LogKind::System, format!("Rules enforcement: {:?}", mode), None);
     Ok(())
 }
 
@@ -154,7 +154,7 @@ pub fn request_override(ctx: &ReducerContext, game_id: u64, request_id: u64, not
         format!("{} asks: {} ({}) {}", player.name, req.summary, req.reason, note)
     };
     ctx.db.override_request().id().update(OverrideRequest { status: OverrideStatus::Pending, note, ..req });
-    log_action(ctx, game_id, "OVERRIDE_REQUEST", description);
+    log(ctx, game_id, Some(ctx.sender()), LogKind::Override, description, None);
     Ok(())
 }
 
@@ -186,7 +186,7 @@ pub fn resolve_override(ctx: &ReducerContext, game_id: u64, request_id: u64, app
         resolved_at: Some(ctx.timestamp),
         ..req
     });
-    log_action(ctx, game_id, "RULE_OVERRIDE", format!("{} {}: {}", resolver.name, verb, summary));
+    log(ctx, game_id, Some(ctx.sender()), LogKind::Override, format!("{} {}: {}", resolver.name, verb, summary), None);
     prune_resolved(ctx, game_id);
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! The generic engine: games, players, presence, input, chat, rulesets, enforcement and the scene.
 //!
-//! Only `ruleset.rs` (dispatch) and `tables.rs` (`action.game_state`) may name None-ruleset
+//! Only `ruleset.rs` (dispatch) and `tables.rs` (the retired `action.game_state`) may name None-ruleset
 //! items (docs/STEP3_ENGINE_CONTRACT.md).
 
 pub mod auth;
@@ -23,7 +23,7 @@ pub const DEFAULT_BOARD_W: f32 = 600.0;
 pub const DEFAULT_BOARD_H: f32 = 400.0;
 pub const DEFAULT_BACKGROUND: &str = "#f0f0f0";
 
-/// Longest chat message accepted, in characters. Bounds the growth of `action`.
+/// Longest chat message accepted, in characters.
 pub const MAX_CHAT_CHARS: usize = 500;
 /// Longest player name, in characters (after trimming).
 pub const MAX_PLAYER_NAME_CHARS: usize = 32;

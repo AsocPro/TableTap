@@ -47,12 +47,12 @@ Nothing here blocks new feature work.
 ## Server follow-ups from `fix-server-defects`
 
 ### 6. Drag state sweep
-- `unit_drag` is cleared on mouseup, on disconnect and on the same identity's next connect. There is no scheduled sweep by `updated_at` yet (BEST_PRACTICES §2), so a crashed host can leave a unit locked until that player reconnects or `delete_all` runs.
+- `unit_drag` is cleared on mouseup, on disconnect and on the same identity's next connect. There is no scheduled sweep by `updated_at` yet (BEST_PRACTICES §2), so a crashed host can leave a unit locked until that player reconnects or `none.clear` runs.
 - Drag state is keyed by identity, so two tabs with the same identity share one drag, and opening a second tab clears the first tab's drag.
 - HTTP reducer calls run `client_connected`/`client_disconnected` around each call, which clears the caller's drag, so drags cannot be driven over the HTTP API (WebSocket clients are fine).
 
 ### 7. `action` growth
-- Chat is capped at 500 characters. Every dice roll still stores a full board snapshot (history replay needs it), so `action` grows by one board copy per roll. Pruning old snapshots on a schedule is still open.
+- Resolved by step 5: the log is `log_entry` (newest 500 per game), snapshots are capped at 100 per game, and `action` is no longer written (phase C).
 
 ### 8. Migration of persisted data
 - `selected_unit` was removed (replaced by the private `unit_drag`). 2.x auto-migration removes a table only when it is empty; drag rows are ephemeral, but a persisted database with a leftover row needs `--delete-data` or an emptied table before publishing.
@@ -96,13 +96,15 @@ Nothing here blocks new feature work.
 
 ### 15. Upgrade path and stale references
 - A game migrated from step 3 has no `layer` rows until someone calls `join_game` (the client always does on entry). A game nobody joins shows nothing in a scene-only client.
-- `action.snapshot_id` of a roll whose snapshot was pruned (101st roll) points at a missing `snapshot`; the client treats it as not clickable (`ActionLog` greys the entry when the snapshot is gone). `action` rows themselves are still not pruned (#7).
+- `log_entry.snapshot_id` of a roll whose snapshot was pruned (101st roll) points at a missing `snapshot`; the client treats it as not clickable (`ActionLog` greys the entry when the snapshot is gone).
 - The drag box is per identity (the view filters by sender), so two tabs of the same identity both see a box while one of them drags.
 
 ## Server follow-ups from `step5-server`
 
-### 17. Phase C still to do (after the step-5 client uses `invoke` and `log_entry`)
-- Remove the typed None reducers (`add_unit/terrain/underlay/overlay`, `delete_unit/terrain/underlay/overlay`, `delete_at_coordinates`, `delete_all`, `roll_dice`), make `action` private, and stop writing it (`engine::chat::log_action[_with_snapshot]` → `engine::log::log` with a `LogKind`). That publish must also disconnect clients (BEST_PRACTICES: public → private does not disconnect on its own); removing reducers alone does not, so pair it with a disconnecting change or restart the clients. Bindings lose the 11 reducers, `action`, and `ShapeType`/`Position`/`GameState` only if nothing public still references them.
+### 17. ~~Phase C still to do~~ Done (branch `step5-phase-c`)
+- Removed the 11 typed None reducers and `require_none_player` (and the then-unused `auth::require_owner`), made `action` private and stopped writing it; every log row goes through `engine::log::log` with a `LogKind` (`log_action[_with_snapshot]` and `kind_of_action_type` removed). Bindings lost the 11 reducers and the `action` table accessor. `ShapeType`, `Position`, `GameState` (and the `Action` row type) stay in `module_bindings/types.ts`: 2.18 `spacetime generate` emits every type of the module typespace, including the row types of private tables (`unit`, `terrain`, ..., `action`), so the STEP5 acceptance check 2 expectation that they disappear does not hold; nothing in the public API references them.
+- **Still open:** `action` stays declared (2.18 cannot drop a non-empty table). Drop it once every deployed database has no `action` rows (a fresh database never has any).
+- **Deploying over a live database:** the phase C publish contains no disconnecting change (removing reducers and public → private both keep clients connected; BEST_PRACTICES), so after publishing over a persisted database, restart the clients (or the server) so no one keeps a subscription to the now-private `action`. Nothing writes `action` any more, so no new rows would leak, but old clients would also still call the removed reducers. The default `make dev` is in-memory and unaffected.
 
 ### 18. Step-5 server details to revisit
 - The step-4 → step-5 upgrade over persisted data (appended `player.tool`, new tables, `rebuild_ui` on the first `join_game`) was not run against a live persisted database; only fresh `make dev` databases were tested.

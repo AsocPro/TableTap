@@ -34,32 +34,20 @@ import {
 } from "spacetimedb";
 
 // Import all reducer arg schemas
-import AddOverlayReducer from "./add_overlay_reducer";
-import AddTerrainReducer from "./add_terrain_reducer";
-import AddUnderlayReducer from "./add_underlay_reducer";
-import AddUnitReducer from "./add_unit_reducer";
 import CancelOverrideReducer from "./cancel_override_reducer";
 import ChatMessageReducer from "./chat_message_reducer";
 import CreateGameReducer from "./create_game_reducer";
-import DeleteAllReducer from "./delete_all_reducer";
-import DeleteAtCoordinatesReducer from "./delete_at_coordinates_reducer";
-import DeleteOverlayReducer from "./delete_overlay_reducer";
-import DeleteTerrainReducer from "./delete_terrain_reducer";
-import DeleteUnderlayReducer from "./delete_underlay_reducer";
-import DeleteUnitReducer from "./delete_unit_reducer";
 import InvokeReducer from "./invoke_reducer";
 import JoinGameReducer from "./join_game_reducer";
 import LeaveGameReducer from "./leave_game_reducer";
 import PointerReducer from "./pointer_reducer";
 import RequestOverrideReducer from "./request_override_reducer";
 import ResolveOverrideReducer from "./resolve_override_reducer";
-import RollDiceReducer from "./roll_dice_reducer";
 import SetEnforcementReducer from "./set_enforcement_reducer";
 
 // Import all procedure arg schemas
 
 // Import all table schema definitions
-import ActionRow from "./action_table";
 import CursorRow from "./cursor_table";
 import GamesRow from "./games_table";
 import LayerRow from "./layer_table";
@@ -78,20 +66,6 @@ import SnapshotShapeRow from "./snapshot_shape_table";
 
 /** The schema information for all tables in this module. This is defined the same was as the tables would have been defined in the server. */
 const tablesSchema = __schema({
-  action: __table({
-    name: 'action',
-    indexes: [
-      { accessor: 'game_id', name: 'action_game_id_idx_btree', algorithm: 'btree', columns: [
-        'gameId',
-      ] },
-      { accessor: 'id', name: 'action_id_idx_btree', algorithm: 'btree', columns: [
-        'id',
-      ] },
-    ],
-    constraints: [
-      { name: 'action_id_key', constraint: 'unique', columns: ['id'] },
-    ],
-  }, ActionRow),
   cursor: __table({
     name: 'cursor',
     indexes: [
@@ -264,26 +238,15 @@ const tablesSchema = __schema({
 
 /** The schema information for all reducers in this module. This is defined the same way as the reducers would have been defined in the server, except the body of the reducer is omitted in code generation. */
 const reducersSchema = __reducers(
-  __reducerSchema("add_overlay", AddOverlayReducer),
-  __reducerSchema("add_terrain", AddTerrainReducer),
-  __reducerSchema("add_underlay", AddUnderlayReducer),
-  __reducerSchema("add_unit", AddUnitReducer),
   __reducerSchema("cancel_override", CancelOverrideReducer),
   __reducerSchema("chat_message", ChatMessageReducer),
   __reducerSchema("create_game", CreateGameReducer),
-  __reducerSchema("delete_all", DeleteAllReducer),
-  __reducerSchema("delete_at_coordinates", DeleteAtCoordinatesReducer),
-  __reducerSchema("delete_overlay", DeleteOverlayReducer),
-  __reducerSchema("delete_terrain", DeleteTerrainReducer),
-  __reducerSchema("delete_underlay", DeleteUnderlayReducer),
-  __reducerSchema("delete_unit", DeleteUnitReducer),
   __reducerSchema("invoke", InvokeReducer),
   __reducerSchema("join_game", JoinGameReducer),
   __reducerSchema("leave_game", LeaveGameReducer),
   __reducerSchema("pointer", PointerReducer),
   __reducerSchema("request_override", RequestOverrideReducer),
   __reducerSchema("resolve_override", ResolveOverrideReducer),
-  __reducerSchema("roll_dice", RollDiceReducer),
   __reducerSchema("set_enforcement", SetEnforcementReducer),
 );
 

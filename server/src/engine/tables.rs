@@ -1,14 +1,17 @@
-//! Engine tables: games, players, presence, the action log, rulesets and override requests.
+//! Engine tables: games, players, presence, the logs, rulesets, override requests, the scene
+//! and the step-5 UI.
 //!
-//! The only None-ruleset item named here is `GameState` (inside `action.game_state`), until
-//! step 5 removes it.
+//! The only None-ruleset item named here is `GameState` (inside the retired `action.game_state`).
 
 use spacetimedb::{ConnectionId, Identity, Timestamp};
 
 use super::types::{Audience, EnforcementMode, LogKind, OverrideStatus, Point2, RulesetKind, ShapeKind, WidgetKind, WidgetStyle};
 use crate::rulesets::none::tables::GameState;
 
-#[spacetimedb::table(accessor = action, public)]
+/// Retired (step 5 phase C): the step-2..4 event log. Private and no longer written; the game log
+/// is `log_entry`. Kept declared because SpacetimeDB 2.18 cannot drop a table that has rows, so
+/// rows from older versions stay (readable only by the module owner via SQL).
+#[spacetimedb::table(accessor = action)]
 pub struct Action {
     #[auto_inc]
     #[primary_key]

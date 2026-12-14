@@ -24,14 +24,6 @@ pub fn require_player(ctx: &ReducerContext, game_id: u64) -> Result<(Game, Playe
     Ok((game, player))
 }
 
-pub fn require_owner(ctx: &ReducerContext, game_id: u64) -> Result<Game, String> {
-    let game = require_game(ctx, game_id)?;
-    if game.owner != ctx.sender() {
-        return Err("Only the game owner can do this".to_string());
-    }
-    Ok(game)
-}
-
 pub fn require_connection(ctx: &ReducerContext) -> Result<ConnectionId, String> {
     ctx.connection_id().ok_or_else(|| "This reducer needs a client connection".to_string())
 }
