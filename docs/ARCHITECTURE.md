@@ -2,7 +2,7 @@
 
 A snapshot of how the code works **today**, written before the ruleset work. The planned
 direction is in [RULESETS.md](RULESETS.md); the rules to follow are in
-[BEST_PRACTICES.md](BEST_PRACTICES.md). Line numbers refer to `main` at `9485857`.
+[BEST_PRACTICES.md](BEST_PRACTICES.md). Line numbers refer to `main` at `9485857`; the server sections were updated for branch `fix-server-defects` (line numbers dropped there).
 
 ## Overview
 
@@ -23,7 +23,7 @@ direction is in [RULESETS.md](RULESETS.md); the rules to follow are in
 ## Server (`server/src/lib.rs`)
 
 ### Tables
-All tables are `public`, and every client can subscribe to all of them.
+All tables except `unit_drag` are `public`, and every client can subscribe to them.
 
 | Table | Lines | Contents | Notes |
 |---|---|---|---|
@@ -32,7 +32,7 @@ All tables are `public`, and every client can subscribe to all of them.
 | `underlay` / `overlay` | 135-161 | same shape fields as unit | decoration only |
 | `action` | 113-124 | id, game_id, timestamp, `action_type: String`, description, `Option<GameState>` | append-only log; dice rolls store a full board snapshot |
 | `games` | 126-133 | id, name, description | no ruleset, owner or status |
-| `selected_unit` | 699-709 | PK = **unit id**, game_id, start/offset (never read) | drag state, scoped to the game, **not to the player** |
+| `unit_drag` (private) | — | PK = player `Identity`, unique unit_id, game_id, grab offset (f32), updated_at | per-player drag state; replaced `selected_unit` (per game, PK = unit id) |
 
 Shape encoding:
 - `ShapeType {Circle, Rectangle, Line, Polygon, Text}`.
@@ -41,18 +41,19 @@ Shape encoding:
 - Text shapes draw the `color` field *as the text*, so the field has two meanings.
 
 ### Reducers
-- `init` (337) creates "Game 1" and "Game 2", which get auto-increment ids **1 and 2**. It then seeds demo content into game_ids **0 and 1** (line 350), which is a bug. The seed includes border walls from `border_terrain_lines()`.
-- `identity_connected` / `identity_disconnected` are empty. There is no presence tracking and no cleanup. (2.x no longer generates client bindings for lifecycle reducers.)
-- Editing: `add_*` and `delete_*` for each of the four shape tables, plus `delete_at_coordinates` and `delete_all`.
-- `roll_dice` rolls a d6 and saves a snapshot. `chat_message` adds a log row.
-- `handle_mouse_event(game_id, type: String, x, y, offset_x: u32, offset_y: u32)` (635):
-  - **mousedown**: hit-tests units with `find_item_at_point` and inserts a `selected_unit` row.
-  - **mousemove**: takes the *first* selected row in the game and adds the client's delta to the unit's position. Two rapier collision checks then run, one against units and one against blocking terrain, and the move is dropped silently if either hits.
-  - **mouseup**: clears *every* selection in the game.
-- **No reducer reads `ctx.sender()`.** Anyone can change or delete anything in any game.
+- `init` creates "Game 1" and "Game 2" and seeds each one (`seed_game`) under the id returned by the `games` insert (1 and 2). The seed includes border walls from `border_terrain_lines()`.
+- `identity_connected` / `identity_disconnected` both delete the caller's `unit_drag` row (disconnect cleanup, plus a stale row from a session whose disconnect never fired). There is no presence tracking yet. (2.x no longer generates client bindings for lifecycle reducers.)
+- All mutating reducers return `Result<(), String>`, reject an unknown `game_id`, and validate client shape data (`validate_shape`: minimum position/size counts per shape, at most 64 vertices, positions inside the board).
+- Editing: `add_*` and `delete_*(game_id, id)` for each of the four shape tables (the row's `game_id` must match), plus `delete_at_coordinates(game_id, x: f32, y: f32)` and `delete_all`. Border walls are recognized by geometry (`is_border_wall`); `delete_all` and `delete_at_coordinates` keep them, `delete_terrain` by id can still remove them.
+- `roll_dice` rolls a d6 and saves a snapshot. `chat_message` adds a log row (rejects empty/whitespace-only and more than 500 characters).
+- `handle_mouse_event(game_id, event_type: String, x: f32, y: f32)` takes absolute board coordinates only:
+  - **mousedown**: hit-tests units with `find_item_at_point` and inserts the caller's `unit_drag` row with the grab offset (pointer − `position[0]`). Fails if another player holds that unit.
+  - **mousemove**: moves only the caller's unit to `pointer − grab_offset`, translating every vertex, clamped so all vertices stay on the board. Two rapier collision checks then run, one against units and one against blocking terrain, and the move is dropped silently if either hits. Without a drag it does nothing (moves are still sent for future cursors).
+  - **mouseup**: clears only the caller's drag.
+- `ctx.sender()` is used only to key drag state. There is no `player` table yet, so anyone can still change or delete anything in any game they name.
 
 ### Geometry
-- The `Collidable` trait (51) and `create_shape_obj`/`create_collider` turn shape rows into rapier2d shapes.
+- The `Collidable` trait and `shape_with_iso`/`create_collider` turn shape rows into rapier2d shapes. Circle/Rectangle are placed at `position[0]`; Line/Polygon use absolute vertices at the identity. Polygons (convex or concave) are ear-clip triangulated into a compound of triangles; self-intersecting polygons are best effort.
 - Each check builds a fresh `QueryPipeline` from the table rows. There is no persistent physics world, and WASM statics don't persist between calls in a dependable way anyway.
 
 ## Client (`client/src/`)
@@ -63,7 +64,7 @@ Shape encoding:
 | `game.ts` | Connects to the module `tabletap` and subscribes `WHERE game_id = N` to unit, terrain, action, underlay and overlay. Keeps a local mirror of these as a `GameState`. Four canvases, each with its own dirty flag, redrawn on `requestAnimationFrame`. History replay through `drawFromGameState` |
 | `renderer.ts` | Draws shapes. Treats non-traversable terrain specially (black border), which ties a game rule to the visuals |
 | `board.ts` | 600×400 constants (duplicated from the server); `boardPoint()` converts screen to board coordinates without needing to know the zoom |
-| `input.ts` | Turns mouse and touch events into `handleMouseEvent`. Sends moves **even when not dragging**, on purpose, for future live cursors. Computes deltas on the client and sends negative ones as `u32` |
+| `input.ts` | Turns mouse and touch events into `handleMouseEvent`. Sends moves **even when not dragging**, on purpose, for future live cursors. Sends absolute (float) board coordinates only; the server computes the movement |
 | `components/BoardView.ts` | Zoom and pan (buttons, ctrl+wheel, middle-drag, pinch). View-only, which is fine |
 | `components/AppLayout.ts` | Side panel on desktop, bottom sheet on mobile. Generic |
 | `tabs/GameSetupTab.ts` | Builds shapes from form fields and calls the typed `add_*` reducers. Delete modes exist only in the client |
@@ -74,13 +75,13 @@ Shape encoding:
 ## Known defects found in this review
 
 Server:
-1. `init` seeds game_ids 0-1, but the registry holds ids 1-2. Game 2 is empty, and game 0 is an orphan. This probably explains FOLLOWUPS #3 (missing walls).
-2. Leftward and upward drags work only through `u32` wraparound (client `input.ts` and server `lib.rs:654`). A debug build panics. Near x=0 a unit can wrap off the board.
-3. Drag state is shared per game. Two players dragging at once fight over one selection, and either mouseup ends both drags. A second mousedown on an already-selected unit makes the reducer fail, because the primary key insert collides.
-4. Disconnecting mid-drag leaves a stale `selected_unit` row.
-5. Polygon and Line units are positioned twice (`lib.rs:276`) and collapse to one point when moved. Concave polygons never collide.
-6. `delete_all` removes the border walls but leaves underlays and overlays. `delete_*` by id ignores `game_id`.
-7. `action` grows without bound: every dice roll stores a full board snapshot, and chat has no length limit.
+1. ~~`init` seeds game_ids 0-1, but the registry holds ids 1-2. Game 2 is empty, and game 0 is an orphan. This probably explains FOLLOWUPS #3 (missing walls).~~ **Fixed:** each game is seeded under the id its `games` insert returned.
+2. ~~Leftward and upward drags work only through `u32` wraparound (client `input.ts` and server `lib.rs:654`). A debug build panics. Near x=0 a unit can wrap off the board.~~ **Fixed:** the client sends absolute float coordinates; the server moves to `pointer − grab_offset` with signed math, clamped to the board.
+3. ~~Drag state is shared per game. Two players dragging at once fight over one selection, and either mouseup ends both drags. A second mousedown on an already-selected unit makes the reducer fail, because the primary key insert collides.~~ **Fixed:** `unit_drag` is keyed by the caller's identity with a unique `unit_id`; grabbing a unit someone else holds returns an error.
+4. ~~Disconnecting mid-drag leaves a stale `selected_unit` row.~~ **Fixed:** `identity_disconnected` (and `identity_connected`, for crashed sessions) clear the caller's drag. A periodic sweep by `updated_at` is not implemented yet.
+5. ~~Polygon and Line units are positioned twice (`lib.rs:276`) and collapse to one point when moved. Concave polygons never collide.~~ **Fixed:** moves translate every vertex, the moving shape is placed once, and polygons are triangulated (concave ones included).
+6. ~~`delete_all` removes the border walls but leaves underlays and overlays. `delete_*` by id ignores `game_id`.~~ **Fixed:** `delete_all` keeps the walls and also clears underlays, overlays and drags; `delete_*` takes `game_id` and checks it; `delete_at_coordinates` skips walls.
+7. `action` grows without bound: every dice roll stores a full board snapshot, and chat has no length limit. **Partly fixed:** chat is capped at 500 characters and empty messages are rejected. Dice snapshots are kept (history replay uses them), so `action` still grows by one board copy per roll; pruning is still open.
 
 Client:
 

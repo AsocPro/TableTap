@@ -30,6 +30,7 @@ Nothing here blocks new feature work.
 - **Status:** Not investigated. It may be a bug in `Renderer`/`board.ts`, or the test game may simply have had no walls.
 - **Likely cause (found 2026-12-13, see `docs/ARCHITECTURE.md`):** `init` seeds game_ids 0 and 1, but the registered games get ids 1 and 2. So game 2 has no walls and no content.
 - **To check:** Start a normal game by hand. Look at the board edges at 100% and at high zoom. If walls are missing, compare with `tabletap-fable`, which draws them.
+- **Update (branch `fix-server-defects`):** `init` now seeds games 1 and 2 under their real ids; a live check showed both games with 3 units and 9 terrain rows (4 of them border walls), and nothing in game 0. Only the visual check at the board edges is left.
 
 ## Housekeeping
 
@@ -44,3 +45,16 @@ Nothing here blocks new feature work.
 - `ui/fullscreen-board-tabs` is still on the remote, fully merged into `main`. Delete it if you don't need it.
 - Local `origin/main` shows "ahead 5" because I pushed by SSH URL. `git fetch` clears it.
 - `origin` is an HTTPS URL with no stored credentials, so plain `git push` fails. Either switch it to `git@github.com:AsocPro/tabletap.git` or set up a credential helper.
+
+## Server follow-ups from `fix-server-defects`
+
+### 6. Drag state sweep
+- `unit_drag` is cleared on mouseup, on disconnect and on the same identity's next connect. There is no scheduled sweep by `updated_at` yet (BEST_PRACTICES §2), so a crashed host can leave a unit locked until that player reconnects or `delete_all` runs.
+- Drag state is keyed by identity, so two tabs with the same identity share one drag, and opening a second tab clears the first tab's drag.
+- HTTP reducer calls run `client_connected`/`client_disconnected` around each call, which clears the caller's drag, so drags cannot be driven over the HTTP API (WebSocket clients are fine).
+
+### 7. `action` growth
+- Chat is capped at 500 characters. Every dice roll still stores a full board snapshot (history replay needs it), so `action` grows by one board copy per roll. Pruning old snapshots on a schedule is still open.
+
+### 8. Migration of persisted data
+- `selected_unit` was removed (replaced by the private `unit_drag`). 2.x auto-migration removes a table only when it is empty; drag rows are ephemeral, but a persisted database with a leftover row needs `--delete-data` or an emptied table before publishing.

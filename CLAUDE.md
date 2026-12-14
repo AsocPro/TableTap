@@ -63,7 +63,7 @@ Troubleshooting: if `dagger` hangs on "connecting to engine", check `podman logs
 
 ### Data flow
 
-All game state lives in SpacetimeDB tables on the server. The client **never mutates state locally** — it calls server reducers and subscribes to table changes via the SpacetimeDB TypeScript SDK (npm package `spacetimedb`). Reducers are called with a single object argument (`conn.reducers.rollDice({ gameId })`) and return a Promise. Mouse drag events are sent to the server reducer `handle_mouse_event`, which runs collision detection server-side using `rapier2d` and updates unit positions.
+All game state lives in SpacetimeDB tables on the server. The client **never mutates state locally** — it calls server reducers and subscribes to table changes via the SpacetimeDB TypeScript SDK (npm package `spacetimedb`). Reducers are called with a single object argument (`conn.reducers.rollDice({ gameId })`) and return a Promise. Raw pointer events are sent to the server reducer `handle_mouse_event(game_id, event_type, x: f32, y: f32)` with **absolute board coordinates only** (no client-side deltas); the server records a per-player grab offset at mousedown, moves the caller's unit to `pointer − grab_offset` (clamped to the board), runs collision detection with `rapier2d`, and updates unit positions. Mouse moves are sent even when nothing is being dragged (for future server-driven cursors). Reducers that reject input return `Err(String)`; the client's `logReducerError` logs it.
 
 ### Server (`server/src/lib.rs`)
 
@@ -76,7 +76,7 @@ A single-file Rust SpacetimeDB module. Key tables:
 | `underlay` / `overlay` | Decorative layers drawn below/above units |
 | `action` | Append-only event log (dice rolls, chat, with optional `GameState` snapshot) |
 | `games` | Registry of named games |
-| `selected_unit` | Ephemeral drag state (which unit is being moved) |
+| `unit_drag` | Private, per-player drag state: PK = caller `Identity`, unique `unit_id`, grab offset. Cleared on mouseup and in `client_connected`/`client_disconnected` |
 
 All shapes share the same `ShapeType` enum (Circle, Rectangle, Line, Polygon, Text) and `position: Vec<Position>` / `size: Vec<u32>` encoding. Collision detection is handled by building a `rapier2d` `QueryPipeline` from the current table rows on each reducer call — there is no persistent physics world.
 
@@ -118,6 +118,7 @@ Every table row carries a `game_id: u64`. The client subscribes with per-game SQ
 
 - `module_bindings/` is generated code — regenerate with `make bindings` (or `update_bindings.sh` with a local CLI) after any server schema change, then review the diff.
 - The module sets `CASE_CONVERSION_POLICY = CaseConversionPolicy::None` so canonical table/column/variant names stay exactly as in 1.x (`selected_unit`, `game_id`, `Circle`). Tables are declared with `#[spacetimedb::table(accessor = ..., public)]` (2.x syntax; `name =` now overrides the canonical name).
-- The board is fixed at 600×400 px. Border walls are created as `Terrain` line segments in `border_terrain_lines()` on `init`.
-- `position` for Circle and Rectangle stores the **center** point; for Line and Polygon it stores the endpoint/vertex list.
+- The board is fixed at 600×400 px. Border walls are created as `Terrain` line segments in `border_terrain_lines()` on `init` (each seeded game gets the id its `games` insert returned). They are recognized by geometry (`is_border_wall`) and survive `delete_all` / `delete_at_coordinates`.
+- Mutating reducers check that `game_id` exists in `games`; `delete_unit/terrain/underlay/overlay` take `(game_id, id)` and check the row's game. Shape data from clients is validated (`validate_shape`) before insert. Chat messages must be non-empty and at most 500 characters.
+- `position` for Circle and Rectangle stores the **center** point; for Line and Polygon it stores the endpoint/vertex list. Moving a unit translates every vertex. Polygons (convex or concave) collide via ear-clip triangulation into a compound shape.
 - Collision checks skip traversable terrain (`traversable: true`) so units can move over grass/open ground but not through walls or obstacles.
