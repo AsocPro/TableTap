@@ -19,13 +19,35 @@ export const Action = __t.object("Action", {
   get gameState() {
     return __t.option(GameState);
   },
+  actor: __t.option(__t.identity()),
 });
 export type Action = __Infer<typeof Action>;
+
+export const Connection = __t.object("Connection", {
+  connectionId: __t.connectionId(),
+  identity: __t.identity(),
+  connectedAt: __t.timestamp(),
+});
+export type Connection = __Infer<typeof Connection>;
+
+export const Cursor = __t.object("Cursor", {
+  connectionId: __t.connectionId(),
+  gameId: __t.u64(),
+  identity: __t.identity(),
+  x: __t.f32(),
+  y: __t.f32(),
+  pressed: __t.bool(),
+  hoverUnit: __t.option(__t.u64()),
+  updatedAt: __t.timestamp(),
+});
+export type Cursor = __Infer<typeof Cursor>;
 
 export const Game = __t.object("Game", {
   id: __t.u64(),
   name: __t.string(),
   description: __t.string(),
+  owner: __t.identity(),
+  createdAt: __t.timestamp(),
 });
 export type Game = __Infer<typeof Game>;
 
@@ -59,6 +81,37 @@ export const Overlay = __t.object("Overlay", {
   },
 });
 export type Overlay = __Infer<typeof Overlay>;
+
+export const Player = __t.object("Player", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  identity: __t.identity(),
+  name: __t.string(),
+  color: __t.string(),
+  online: __t.bool(),
+  joinedAt: __t.timestamp(),
+});
+export type Player = __Infer<typeof Player>;
+
+export const PointerDrag = __t.object("PointerDrag", {
+  connectionId: __t.connectionId(),
+  unitId: __t.u64(),
+  gameId: __t.u64(),
+  identity: __t.identity(),
+  grabOffsetX: __t.f32(),
+  grabOffsetY: __t.f32(),
+  updatedAt: __t.timestamp(),
+});
+export type PointerDrag = __Infer<typeof PointerDrag>;
+
+// The tagged union or sum type for the algebraic type `PointerKind`.
+export const PointerKind = __t.enum("PointerKind", {
+  Down: __t.unit(),
+  Move: __t.unit(),
+  Up: __t.unit(),
+  Cancel: __t.unit(),
+});
+export type PointerKind = __Infer<typeof PointerKind>;
 
 export const Position = __t.object("Position", {
   x: __t.u32(),
@@ -118,14 +171,4 @@ export const Unit = __t.object("Unit", {
   },
 });
 export type Unit = __Infer<typeof Unit>;
-
-export const UnitDrag = __t.object("UnitDrag", {
-  player: __t.identity(),
-  unitId: __t.u64(),
-  gameId: __t.u64(),
-  grabOffsetX: __t.f32(),
-  grabOffsetY: __t.f32(),
-  updatedAt: __t.timestamp(),
-});
-export type UnitDrag = __Infer<typeof UnitDrag>;
 

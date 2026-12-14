@@ -14,4 +14,6 @@ export default __t.row({
   id: __t.u64().primaryKey(),
   name: __t.string(),
   description: __t.string(),
+  owner: __t.identity(),
+  createdAt: __t.timestamp().name("created_at"),
 });

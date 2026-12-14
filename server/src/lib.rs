@@ -1,4 +1,4 @@
-use spacetimedb::{Identity, ReducerContext, Table};
+use spacetimedb::{ConnectionId, Identity, ReducerContext, Table};
 use spacetimedb::rand::Rng;
 use spacetimedb::Timestamp;
 use spacetimedb::SpacetimeType;
@@ -20,6 +20,17 @@ const MAX_CHAT_CHARS: usize = 500;
 const MAX_VERTICES: usize = 64;
 /// Most entries accepted in a shape's `size` vector.
 const MAX_SIZE_VALUES: usize = 4;
+/// Longest player name, in characters (after trimming).
+const MAX_PLAYER_NAME_CHARS: usize = 32;
+/// Longest game name and description, in characters.
+const MAX_GAME_NAME_CHARS: usize = 64;
+const MAX_GAME_DESCRIPTION_CHARS: usize = 500;
+/// How far from a line (beyond half its width) a pointer still hovers it, in board units.
+const LINE_HOVER_SLOP: f32 = 3.0;
+/// Colors handed out by `join_game`/`create_game` when the client sends an empty color.
+const PLAYER_COLORS: [&str; 8] = [
+    "#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#42d4f4", "#f032e6", "#9a6324",
+];
 
 fn border_terrain_lines(game_id: u64) -> Vec<Terrain> {
     vec![
@@ -149,6 +160,9 @@ pub struct Action {
     action_type: String,
     description: String,
     game_state: Option<GameState>,
+    /// Who caused this row. `None` for system rows.
+    #[default(None)]
+    actor: Option<Identity>,
 }
 
 #[spacetimedb::table(accessor = games, public)]
@@ -158,6 +172,59 @@ pub struct Game {
     id: u64,
     name: String,
     description: String,
+    /// The creator. For the seeded games 1 and 2, the module's own identity (`ctx.identity()`).
+    #[default(Identity::ZERO)]
+    owner: Identity,
+    #[default(Timestamp::UNIX_EPOCH)]
+    created_at: Timestamp,
+}
+
+/// One row per (identity, game): who has joined which game.
+#[spacetimedb::table(accessor = player, public)]
+pub struct Player {
+    #[auto_inc]
+    #[primary_key]
+    id: u64,
+    #[index(btree)]
+    game_id: u64,
+    #[index(btree)]
+    identity: Identity,
+    /// Trimmed, 1-32 characters.
+    name: String,
+    /// `#rrggbb`.
+    color: String,
+    /// True while at least one connection of this identity is connected.
+    online: bool,
+    joined_at: Timestamp,
+}
+
+/// One row per connection that has sent pointer input in a game. Written by `pointer` only
+/// when a value changed; deleted when the connection disconnects or the player leaves.
+#[spacetimedb::table(accessor = cursor, public)]
+pub struct Cursor {
+    #[primary_key]
+    connection_id: ConnectionId,
+    #[index(btree)]
+    game_id: u64,
+    identity: Identity,
+    x: f32,
+    y: f32,
+    /// True while the pointer is held down.
+    pressed: bool,
+    /// The unit under the pointer (cheap geometric test, topmost = highest id).
+    hover_unit: Option<u64>,
+    updated_at: Timestamp,
+}
+
+/// Open connections (private). Lets `client_disconnected` tell whether the identity still has
+/// another connection, which decides `player.online`.
+#[spacetimedb::table(accessor = connection)]
+pub struct Connection {
+    #[primary_key]
+    connection_id: ConnectionId,
+    #[index(btree)]
+    identity: Identity,
+    connected_at: Timestamp,
 }
 
 #[derive(Clone, Debug)]
@@ -194,6 +261,15 @@ pub struct Position {
     y: u32,
 }
 
+/// Raw pointer input kinds for `pointer`. Unit-only, so variants can be appended.
+#[derive(SpacetimeType, Copy, Clone, Debug, PartialEq)]
+pub enum PointerKind {
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
+
 #[derive(SpacetimeType, Copy, Clone, Debug)]
 pub enum ShapeType {
     Circle,
@@ -203,21 +279,23 @@ pub enum ShapeType {
     Text,
 }
 
-/// Per-player drag state: which unit the caller is dragging and where on it they grabbed it.
+/// Per-connection drag state: which unit a connection is dragging and where on it it grabbed.
 ///
-/// Keyed by the caller's `Identity` (one drag per player). Identity rather than connection id
-/// because it is what a player *is* (the planned `player` table is keyed by it too), it is
-/// stable across reconnects, and it is also present on HTTP reducer calls. `unit_id` is unique,
-/// so a unit can be held by only one player at a time. Private: the client does not render it.
-#[spacetimedb::table(accessor = unit_drag)]
-pub struct UnitDrag {
+/// Keyed by `ConnectionId` (step 2; it was keyed by `Identity` in `unit_drag` before). The
+/// pointer that drags is a connection's pointer, just like `cursor`: two tabs of the same
+/// browser share one identity but have separate pointers, and `client_disconnected` can then
+/// release exactly the drag of the connection that went away. `unit_id` is unique, so a unit
+/// can be held by only one pointer at a time. Private: the client does not render it.
+#[spacetimedb::table(accessor = pointer_drag)]
+pub struct PointerDrag {
     #[primary_key]
-    player: Identity,
+    connection_id: ConnectionId,
     #[unique]
     unit_id: u64,
     #[index(btree)]
     game_id: u64,
-    /// Pointer position minus the unit's anchor (`position[0]`) at mousedown, in board units.
+    identity: Identity,
+    /// Pointer position minus the unit's anchor (`position[0]`) at Down, in board units.
     grab_offset_x: f32,
     grab_offset_y: f32,
     updated_at: Timestamp,
@@ -227,12 +305,68 @@ pub struct UnitDrag {
 // Validation helpers
 // ---------------------------------------------------------------------------
 
-fn require_game(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
-    if ctx.db.games().id().find(game_id).is_some() {
-        Ok(())
-    } else {
-        Err(format!("Game {} does not exist", game_id))
+fn require_game(ctx: &ReducerContext, game_id: u64) -> Result<Game, String> {
+    ctx.db
+        .games()
+        .id()
+        .find(game_id)
+        .ok_or_else(|| format!("Game {} does not exist", game_id))
+}
+
+fn find_player(ctx: &ReducerContext, game_id: u64, identity: Identity) -> Option<Player> {
+    ctx.db.player().identity().filter(&identity).find(|p| p.game_id == game_id)
+}
+
+/// Resolves `ctx.sender()` to its `player` row in the game. Every per-game reducer calls this.
+fn require_player(ctx: &ReducerContext, game_id: u64) -> Result<Player, String> {
+    require_game(ctx, game_id)?;
+    find_player(ctx, game_id, ctx.sender()).ok_or_else(|| "Not a player in this game".to_string())
+}
+
+fn require_owner(ctx: &ReducerContext, game_id: u64) -> Result<Game, String> {
+    let game = require_game(ctx, game_id)?;
+    if game.owner != ctx.sender() {
+        return Err("Only the game owner can do this".to_string());
     }
+    Ok(game)
+}
+
+fn require_connection(ctx: &ReducerContext) -> Result<ConnectionId, String> {
+    ctx.connection_id().ok_or_else(|| "This reducer needs a client connection".to_string())
+}
+
+fn validate_text(what: &str, value: &str, max_chars: usize) -> Result<String, String> {
+    let trimmed = value.trim();
+    let chars = trimmed.chars().count();
+    if chars == 0 || chars > max_chars {
+        return Err(format!("{} must be 1-{} characters, got {}", what, max_chars, chars));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn is_hex_color(color: &str) -> bool {
+    color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Validates a player color, or picks one from `PLAYER_COLORS` when `color` is empty: the first
+/// palette color no other player in the game uses (cycling when all are taken).
+fn resolve_player_color(ctx: &ReducerContext, game_id: u64, identity: Identity, color: &str) -> Result<String, String> {
+    let color = color.trim();
+    if !color.is_empty() {
+        if !is_hex_color(color) {
+            return Err(format!("Color must look like #rrggbb, got {:?}", color));
+        }
+        return Ok(color.to_ascii_lowercase());
+    }
+    if let Some(existing) = find_player(ctx, game_id, identity) {
+        return Ok(existing.color); // keep the current color on a rename
+    }
+    let used: Vec<String> = ctx.db.player().game_id().filter(&game_id).map(|p| p.color).collect();
+    let pick = PLAYER_COLORS
+        .iter()
+        .find(|c| !used.iter().any(|u| u == *c))
+        .unwrap_or(&PLAYER_COLORS[used.len() % PLAYER_COLORS.len()]);
+    Ok(pick.to_string())
 }
 
 /// Checks client-supplied shape data so that nothing downstream indexes an empty vector.
@@ -478,6 +612,73 @@ fn find_item_at_point<T: Collidable>(items: &[T], x: f32, y: f32) -> Option<u64>
     found_item_id
 }
 
+/// Squared distance from `p` to segment `ab`.
+fn segment_dist_sq(px: f32, py: f32, a: &Position, b: &Position) -> f32 {
+    let (ax, ay, bx, by) = (a.x as f32, a.y as f32, b.x as f32, b.y as f32);
+    let (dx, dy) = (bx - ax, by - ay);
+    let len_sq = dx * dx + dy * dy;
+    let t = if len_sq > 0.0 { (((px - ax) * dx + (py - ay) * dy) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
+    let (cx, cy) = (ax + t * dx - px, ay + t * dy - py);
+    cx * cx + cy * cy
+}
+
+/// Even-odd point-in-polygon test (convex or concave).
+fn point_in_polygon(px: f32, py: f32, pts: &[Position]) -> bool {
+    let mut inside = false;
+    let n = pts.len();
+    for i in 0..n {
+        let (a, b) = (&pts[i], &pts[(i + n - 1) % n]);
+        let (ax, ay, bx, by) = (a.x as f32, a.y as f32, b.x as f32, b.y as f32);
+        if (ay > py) != (by > py) && px < (bx - ax) * (py - ay) / (by - ay) + ax {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// Cheap geometric hit test used for hover (no rapier, runs on every pointer call).
+/// Matches the collision shapes: Circle/Rectangle centered on `position[0]`, Line within half
+/// its width plus `LINE_HOVER_SLOP`, Polygon by even-odd rule. Text is never hit.
+fn shape_contains_point(shape_type: &ShapeType, position: &[Position], size: &[u32], x: f32, y: f32) -> bool {
+    match shape_type {
+        ShapeType::Circle => match (position.first(), size.first()) {
+            (Some(c), Some(&d)) => {
+                let (dx, dy) = (x - c.x as f32, y - c.y as f32);
+                let r = d as f32 / 2.0;
+                dx * dx + dy * dy <= r * r
+            }
+            _ => false,
+        },
+        ShapeType::Rectangle => match (position.first(), size.get(0), size.get(1)) {
+            (Some(c), Some(&w), Some(&h)) => {
+                (x - c.x as f32).abs() <= w as f32 / 2.0 && (y - c.y as f32).abs() <= h as f32 / 2.0
+            }
+            _ => false,
+        },
+        ShapeType::Line => {
+            if position.len() < 2 {
+                return false;
+            }
+            let reach = size.first().map_or(0.0, |&w| w as f32 / 2.0) + LINE_HOVER_SLOP;
+            segment_dist_sq(x, y, &position[0], &position[1]) <= reach * reach
+        }
+        ShapeType::Polygon => position.len() >= 3 && point_in_polygon(x, y, position),
+        ShapeType::Text => false,
+    }
+}
+
+/// The unit under the pointer for `cursor.hover_unit`: the topmost hit, taken as the highest id
+/// (newest row, drawn last).
+fn hover_unit_at(ctx: &ReducerContext, game_id: u64, x: f32, y: f32) -> Option<u64> {
+    ctx.db
+        .unit()
+        .game_id()
+        .filter(&game_id)
+        .filter(|u| shape_contains_point(&u.shape_type, &u.position, &u.size, x, y))
+        .map(|u| u.id)
+        .max()
+}
+
 /// Clamps a whole-unit translation so that every vertex stays on the board.
 fn clamp_delta(positions: &[Position], dx: i64, dy: i64) -> (i64, i64) {
     let clamp_axis = |d: i64, min: i64, max: i64, limit: i64| {
@@ -506,7 +707,38 @@ fn translate(positions: &[Position], dx: i64, dy: i64) -> Vec<Position> {
 }
 
 fn release_unit(ctx: &ReducerContext, unit_id: u64) {
-    ctx.db.unit_drag().unit_id().delete(unit_id);
+    ctx.db.pointer_drag().unit_id().delete(unit_id);
+}
+
+/// Inserts the caller as a player of the game, or renames/recolors their existing row.
+fn upsert_player(ctx: &ReducerContext, game_id: u64, player_name: &str, color: &str) -> Result<(), String> {
+    let name = validate_text("Player name", player_name, MAX_PLAYER_NAME_CHARS)?;
+    let identity = ctx.sender();
+    let color = resolve_player_color(ctx, game_id, identity, color)?;
+    match find_player(ctx, game_id, identity) {
+        Some(existing) => {
+            ctx.db.player().id().update(Player { name, color, online: true, ..existing });
+        }
+        None => {
+            ctx.db.player().insert(Player {
+                id: 0,
+                game_id,
+                identity,
+                name,
+                color,
+                online: true,
+                joined_at: ctx.timestamp,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn set_online(ctx: &ReducerContext, identity: Identity, online: bool) {
+    let rows: Vec<Player> = ctx.db.player().identity().filter(&identity).filter(|p| p.online != online).collect();
+    for p in rows {
+        ctx.db.player().id().update(Player { online, ..p });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -647,12 +879,15 @@ fn seed_game(ctx: &ReducerContext, game_id: u64) {
 
 #[spacetimedb::reducer(init)]
 pub fn init(ctx: &ReducerContext) {
-    // Seed each game under the id the auto_inc column actually assigned (1 and 2).
+    // Seed each game under the id the auto_inc column actually assigned (1 and 2). The module
+    // owns them; anyone can join_game them.
     for (name, description) in [("Game 1", "Description 1"), ("Game 2", "Description 2")] {
         let game = ctx.db.games().insert(Game {
             id: 0,
             name: name.to_string(),
             description: description.to_string(),
+            owner: ctx.identity(),
+            created_at: ctx.timestamp,
         });
         seed_game(ctx, game.id);
     }
@@ -660,14 +895,95 @@ pub fn init(ctx: &ReducerContext) {
 
 #[spacetimedb::reducer(client_connected)]
 pub fn identity_connected(ctx: &ReducerContext) {
-    // A drag left over from an earlier session whose disconnect never fired (host crash)
-    // would otherwise keep the unit locked until this player's next mouseup.
-    ctx.db.unit_drag().player().delete(ctx.sender());
+    let identity = ctx.sender();
+    if let Some(connection_id) = ctx.connection_id() {
+        // Leftovers of an earlier session with this connection id whose disconnect never fired.
+        ctx.db.pointer_drag().connection_id().delete(connection_id);
+        ctx.db.cursor().connection_id().delete(connection_id);
+        ctx.db.connection().connection_id().delete(connection_id);
+        ctx.db.connection().insert(Connection { connection_id, identity, connected_at: ctx.timestamp });
+    }
+    set_online(ctx, identity, true);
 }
 
 #[spacetimedb::reducer(client_disconnected)]
 pub fn identity_disconnected(ctx: &ReducerContext) {
-    ctx.db.unit_drag().player().delete(ctx.sender());
+    let identity = ctx.sender();
+    if let Some(connection_id) = ctx.connection_id() {
+        ctx.db.pointer_drag().connection_id().delete(connection_id);
+        ctx.db.cursor().connection_id().delete(connection_id);
+        ctx.db.connection().connection_id().delete(connection_id);
+    }
+    if ctx.db.connection().identity().filter(&identity).next().is_none() {
+        set_online(ctx, identity, false);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Games and players
+// ---------------------------------------------------------------------------
+
+/// Creates a game owned by the caller, seeds the border walls only, and joins the caller.
+#[spacetimedb::reducer]
+pub fn create_game(ctx: &ReducerContext, name: String, description: String, player_name: String, color: String) -> Result<(), String> {
+    let name = validate_text("Game name", &name, MAX_GAME_NAME_CHARS)?;
+    let description = description.trim().to_string();
+    let desc_chars = description.chars().count();
+    if desc_chars > MAX_GAME_DESCRIPTION_CHARS {
+        return Err(format!("Description is too long ({} characters, max {})", desc_chars, MAX_GAME_DESCRIPTION_CHARS));
+    }
+    // Validate the player name before inserting anything (an Err rolls back anyway).
+    validate_text("Player name", &player_name, MAX_PLAYER_NAME_CHARS)?;
+    let game = ctx.db.games().insert(Game {
+        id: 0,
+        name,
+        description,
+        owner: ctx.sender(),
+        created_at: ctx.timestamp,
+    });
+    for t in border_terrain_lines(game.id) {
+        ctx.db.terrain().insert(t);
+    }
+    upsert_player(ctx, game.id, &player_name, &color)
+}
+
+/// Joins the caller to a game, or renames/recolors them if they already joined.
+/// An empty `color` keeps the current color, or picks a free palette color for a new player.
+#[spacetimedb::reducer]
+pub fn join_game(ctx: &ReducerContext, game_id: u64, player_name: String, color: String) -> Result<(), String> {
+    require_game(ctx, game_id)?;
+    upsert_player(ctx, game_id, &player_name, &color)
+}
+
+/// Removes the caller from a game: their player row, cursors and drags in that game.
+#[spacetimedb::reducer]
+pub fn leave_game(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
+    let player = require_player(ctx, game_id)?;
+    let identity = player.identity;
+    let cursors: Vec<ConnectionId> = ctx
+        .db
+        .cursor()
+        .game_id()
+        .filter(&game_id)
+        .filter(|c| c.identity == identity)
+        .map(|c| c.connection_id)
+        .collect();
+    for id in cursors {
+        ctx.db.cursor().connection_id().delete(id);
+    }
+    let drags: Vec<ConnectionId> = ctx
+        .db
+        .pointer_drag()
+        .game_id()
+        .filter(&game_id)
+        .filter(|d| d.identity == identity)
+        .map(|d| d.connection_id)
+        .collect();
+    for id in drags {
+        ctx.db.pointer_drag().connection_id().delete(id);
+    }
+    ctx.db.player().id().delete(player.id);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -676,7 +992,7 @@ pub fn identity_disconnected(ctx: &ReducerContext) {
 
 #[spacetimedb::reducer]
 pub fn add_unit(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, size: Vec<u32>, color: String, position: Vec<Position>) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+    require_player(ctx, game_id)?;
     validate_shape(&shape_type, &size, &position)?;
     ctx.db.unit().insert(Unit {
         id: 0,
@@ -691,7 +1007,7 @@ pub fn add_unit(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, size:
 
 #[spacetimedb::reducer]
 pub fn add_terrain(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, size: Vec<u32>, color: String, position: Vec<Position>, traversable: bool) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+    require_player(ctx, game_id)?;
     validate_shape(&shape_type, &size, &position)?;
     ctx.db.terrain().insert(Terrain {
         id: 0,
@@ -707,7 +1023,7 @@ pub fn add_terrain(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, si
 
 #[spacetimedb::reducer]
 pub fn add_underlay(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, size: Vec<u32>, color: String, position: Vec<Position>) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+    require_player(ctx, game_id)?;
     validate_shape(&shape_type, &size, &position)?;
     ctx.db.underlay().insert(Underlay {
         id: 0,
@@ -722,7 +1038,7 @@ pub fn add_underlay(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, s
 
 #[spacetimedb::reducer]
 pub fn add_overlay(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, size: Vec<u32>, color: String, position: Vec<Position>) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+    require_player(ctx, game_id)?;
     validate_shape(&shape_type, &size, &position)?;
     ctx.db.overlay().insert(Overlay {
         id: 0,
@@ -737,7 +1053,7 @@ pub fn add_overlay(ctx: &ReducerContext, game_id: u64, shape_type: ShapeType, si
 
 #[spacetimedb::reducer]
 pub fn delete_unit(ctx: &ReducerContext, game_id: u64, unit_id: u64) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+    require_player(ctx, game_id)?;
     match ctx.db.unit().id().find(unit_id) {
         Some(unit) if unit.game_id == game_id => {
             release_unit(ctx, unit_id);
@@ -752,7 +1068,7 @@ pub fn delete_unit(ctx: &ReducerContext, game_id: u64, unit_id: u64) -> Result<(
 /// never calls this). `delete_all` and `delete_at_coordinates` keep the walls.
 #[spacetimedb::reducer]
 pub fn delete_terrain(ctx: &ReducerContext, game_id: u64, terrain_id: u64) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+    require_player(ctx, game_id)?;
     match ctx.db.terrain().id().find(terrain_id) {
         Some(terrain) if terrain.game_id == game_id => {
             ctx.db.terrain().id().delete(terrain_id);
@@ -764,7 +1080,7 @@ pub fn delete_terrain(ctx: &ReducerContext, game_id: u64, terrain_id: u64) -> Re
 
 #[spacetimedb::reducer]
 pub fn delete_underlay(ctx: &ReducerContext, game_id: u64, underlay_id: u64) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+    require_player(ctx, game_id)?;
     match ctx.db.underlay().id().find(underlay_id) {
         Some(underlay) if underlay.game_id == game_id => {
             ctx.db.underlay().id().delete(underlay_id);
@@ -776,7 +1092,7 @@ pub fn delete_underlay(ctx: &ReducerContext, game_id: u64, underlay_id: u64) -> 
 
 #[spacetimedb::reducer]
 pub fn delete_overlay(ctx: &ReducerContext, game_id: u64, overlay_id: u64) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+    require_player(ctx, game_id)?;
     match ctx.db.overlay().id().find(overlay_id) {
         Some(overlay) if overlay.game_id == game_id => {
             ctx.db.overlay().id().delete(overlay_id);
@@ -790,7 +1106,7 @@ pub fn delete_overlay(ctx: &ReducerContext, game_id: u64, overlay_id: u64) -> Re
 /// Nothing at the point is not an error.
 #[spacetimedb::reducer]
 pub fn delete_at_coordinates(ctx: &ReducerContext, game_id: u64, x: f32, y: f32) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+    require_player(ctx, game_id)?;
     require_finite(x, y)?;
     let units: Vec<Unit> = ctx.db.unit().game_id().filter(&game_id).collect();
     if let Some(unit_id) = find_item_at_point(&units, x, y) {
@@ -812,13 +1128,13 @@ pub fn delete_at_coordinates(ctx: &ReducerContext, game_id: u64, x: f32, y: f32)
 }
 
 /// Clears the board of one game: units, terrain, underlays, overlays and drag state.
-/// The border walls and the action log stay.
+/// The border walls and the action log stay. Game owner only.
 #[spacetimedb::reducer]
 pub fn delete_all(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
-    require_game(ctx, game_id)?;
-    let drags: Vec<Identity> = ctx.db.unit_drag().game_id().filter(&game_id).map(|d| d.player).collect();
-    for player in drags {
-        ctx.db.unit_drag().player().delete(player);
+    require_owner(ctx, game_id)?;
+    let drags: Vec<ConnectionId> = ctx.db.pointer_drag().game_id().filter(&game_id).map(|d| d.connection_id).collect();
+    for connection_id in drags {
+        ctx.db.pointer_drag().connection_id().delete(connection_id);
     }
     let units: Vec<u64> = ctx.db.unit().game_id().filter(&game_id).map(|u| u.id).collect();
     for id in units {
@@ -852,7 +1168,7 @@ pub fn delete_all(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
 
 #[spacetimedb::reducer]
 pub fn roll_dice(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+    require_player(ctx, game_id)?;
     let mut rng = ctx.rng();
     let dice_value = rng.gen_range(1..=6);
 
@@ -865,6 +1181,7 @@ pub fn roll_dice(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
         timestamp: ctx.timestamp,
         action_type: "DICE_ROLL".to_string(),
         description,
+        actor: Some(ctx.sender()),
         game_state: Some(GameState {
             terrains: ctx.db.terrain().game_id().filter(&game_id).collect(),
             units: ctx.db.unit().game_id().filter(&game_id).collect(),
@@ -878,7 +1195,7 @@ pub fn roll_dice(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
 
 #[spacetimedb::reducer]
 pub fn chat_message(ctx: &ReducerContext, game_id: u64, message: String) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+    require_player(ctx, game_id)?;
     if message.trim().is_empty() {
         return Err("Chat message is empty".to_string());
     }
@@ -893,6 +1210,7 @@ pub fn chat_message(ctx: &ReducerContext, game_id: u64, message: String) -> Resu
         action_type: "CHAT_MESSAGE".to_string(),
         description: message,
         game_state: None,
+        actor: Some(ctx.sender()),
     });
     Ok(())
 }
@@ -902,86 +1220,127 @@ pub fn chat_message(ctx: &ReducerContext, game_id: u64, message: String) -> Resu
 // ---------------------------------------------------------------------------
 
 /// Raw pointer input in absolute board coordinates (may lie outside the board while dragging).
+/// Drag state is per connection (`pointer_drag`); a call without a connection is rejected.
 ///
-/// - `mousedown`: grabs the unit under the pointer for the caller, recording the grab offset.
-///   Fails if another player already holds that unit.
-/// - `mousemove`: moves only the caller's grabbed unit to `pointer - grab_offset`, clamped to the
-///   board, unless it would collide. Without a grab it does nothing (moves are still sent so the
-///   server can drive cursors and hover later).
-/// - `mouseup`: releases only the caller's grab.
+/// - `Down`: grabs the unit under the pointer for this connection, recording the grab offset.
+///   Fails if another pointer already holds that unit.
+/// - `Move`: moves only this connection's grabbed unit to `pointer - grab_offset`, clamped to the
+///   board, unless it would collide. Without a grab it only updates the cursor (moves are sent
+///   while idle so the server can drive cursors and hover).
+/// - `Up` / `Cancel`: releases this connection's grab.
+///
+/// Every call then upserts this connection's `cursor` row (x, y, pressed, hover_unit), writing
+/// it only when a value changed.
 #[spacetimedb::reducer]
-pub fn handle_mouse_event(ctx: &ReducerContext, game_id: u64, event_type: String, x: f32, y: f32) -> Result<(), String> {
-    require_game(ctx, game_id)?;
+pub fn pointer(ctx: &ReducerContext, game_id: u64, kind: PointerKind, x: f32, y: f32) -> Result<(), String> {
+    let player = require_player(ctx, game_id)?;
     require_finite(x, y)?;
-    let caller = ctx.sender();
-    match event_type.as_str() {
-        "mousedown" => {
-            // A missed mouseup must not leave an earlier grab behind.
-            ctx.db.unit_drag().player().delete(caller);
-            let units: Vec<Unit> = ctx.db.unit().game_id().filter(&game_id).collect();
-            let Some(unit_id) = find_item_at_point(&units, x, y) else {
-                return Ok(());
-            };
-            if ctx.db.unit_drag().unit_id().find(unit_id).is_some() {
-                return Err(format!("Unit {} is already being dragged by another player", unit_id));
-            }
-            let anchor = units
-                .iter()
-                .find(|u| u.id == unit_id)
-                .and_then(|u| u.position.first())
-                .ok_or_else(|| format!("Unit {} has no position", unit_id))?;
-            ctx.db.unit_drag().insert(UnitDrag {
-                player: caller,
-                unit_id,
-                game_id,
-                grab_offset_x: x - anchor.x as f32,
-                grab_offset_y: y - anchor.y as f32,
-                updated_at: ctx.timestamp,
-            });
-            Ok(())
-        }
-        "mousemove" => {
-            let Some(drag) = ctx.db.unit_drag().player().find(caller) else {
-                return Ok(());
-            };
-            if drag.game_id != game_id {
-                return Ok(()); // the caller is dragging in another game (another tab)
-            }
-            let Some(unit) = ctx.db.unit().id().find(drag.unit_id) else {
-                ctx.db.unit_drag().player().delete(caller);
-                return Ok(());
-            };
-            let Some(anchor) = unit.position.first() else {
-                return Err(format!("Unit {} has no position", unit.id));
-            };
-            let dx = (x - drag.grab_offset_x - anchor.x as f32).round() as i64;
-            let dy = (y - drag.grab_offset_y - anchor.y as f32).round() as i64;
-            let (dx, dy) = clamp_delta(&unit.position, dx, dy);
-            if dx == 0 && dy == 0 {
-                return Ok(());
-            }
-            let new_pos = translate(&unit.position, dx, dy);
-
-            let units: Vec<Unit> = ctx.db.unit().game_id().filter(&game_id).collect();
-            if check_shape_collision_items(&unit.shape_type, &new_pos, &unit.size, &units, Some(unit.id)) {
-                return Ok(()); // blocked: the unit stays where it is
-            }
-            let terrains: Vec<Terrain> = ctx.db.terrain().game_id().filter(&game_id).collect();
-            if check_shape_collision_items(&unit.shape_type, &new_pos, &unit.size, &terrains, None) {
-                return Ok(());
-            }
-            ctx.db.unit().id().update(Unit { position: new_pos, ..unit });
-            ctx.db.unit_drag().player().update(UnitDrag { updated_at: ctx.timestamp, ..drag });
-            Ok(())
-        }
-        "mouseup" => {
-            if let Some(drag) = ctx.db.unit_drag().player().find(caller) {
+    let connection_id = require_connection(ctx)?;
+    let previous = ctx.db.cursor().connection_id().find(connection_id);
+    let pressed = match kind {
+        PointerKind::Down => true,
+        PointerKind::Up | PointerKind::Cancel => false,
+        PointerKind::Move => previous.as_ref().map_or(false, |c| c.game_id == game_id && c.pressed),
+    };
+    match kind {
+        PointerKind::Down => pointer_down(ctx, connection_id, player.identity, game_id, x, y)?,
+        PointerKind::Move => pointer_move(ctx, connection_id, game_id, x, y)?,
+        PointerKind::Up | PointerKind::Cancel => {
+            if let Some(drag) = ctx.db.pointer_drag().connection_id().find(connection_id) {
                 if drag.game_id == game_id {
-                    ctx.db.unit_drag().player().delete(caller);
+                    ctx.db.pointer_drag().connection_id().delete(connection_id);
                 }
             }
-            Ok(())
         }
-        other => Err(format!("Unknown mouse event type: {}", other)),
     }
+    // Hover is computed after the drag step, so it sees the unit where it now is.
+    let hover_unit = hover_unit_at(ctx, game_id, x, y);
+    let cursor = Cursor {
+        connection_id,
+        game_id,
+        identity: player.identity,
+        x,
+        y,
+        pressed,
+        hover_unit,
+        updated_at: ctx.timestamp,
+    };
+    match previous {
+        None => {
+            ctx.db.cursor().insert(cursor);
+        }
+        Some(prev) => {
+            let unchanged = prev.game_id == cursor.game_id
+                && prev.x == cursor.x
+                && prev.y == cursor.y
+                && prev.pressed == cursor.pressed
+                && prev.hover_unit == cursor.hover_unit;
+            if !unchanged {
+                ctx.db.cursor().connection_id().update(cursor);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn pointer_down(ctx: &ReducerContext, connection_id: ConnectionId, identity: Identity, game_id: u64, x: f32, y: f32) -> Result<(), String> {
+    // A missed Up must not leave an earlier grab behind.
+    ctx.db.pointer_drag().connection_id().delete(connection_id);
+    let units: Vec<Unit> = ctx.db.unit().game_id().filter(&game_id).collect();
+    let Some(unit_id) = find_item_at_point(&units, x, y) else {
+        return Ok(());
+    };
+    if ctx.db.pointer_drag().unit_id().find(unit_id).is_some() {
+        return Err(format!("Unit {} is already being dragged by another player", unit_id));
+    }
+    let anchor = units
+        .iter()
+        .find(|u| u.id == unit_id)
+        .and_then(|u| u.position.first())
+        .ok_or_else(|| format!("Unit {} has no position", unit_id))?;
+    ctx.db.pointer_drag().insert(PointerDrag {
+        connection_id,
+        unit_id,
+        game_id,
+        identity,
+        grab_offset_x: x - anchor.x as f32,
+        grab_offset_y: y - anchor.y as f32,
+        updated_at: ctx.timestamp,
+    });
+    Ok(())
+}
+
+fn pointer_move(ctx: &ReducerContext, connection_id: ConnectionId, game_id: u64, x: f32, y: f32) -> Result<(), String> {
+    let Some(drag) = ctx.db.pointer_drag().connection_id().find(connection_id) else {
+        return Ok(()); // idle move: only the cursor changes
+    };
+    if drag.game_id != game_id {
+        return Ok(());
+    }
+    let Some(unit) = ctx.db.unit().id().find(drag.unit_id) else {
+        ctx.db.pointer_drag().connection_id().delete(connection_id);
+        return Ok(());
+    };
+    let Some(anchor) = unit.position.first() else {
+        return Err(format!("Unit {} has no position", unit.id));
+    };
+    let dx = (x - drag.grab_offset_x - anchor.x as f32).round() as i64;
+    let dy = (y - drag.grab_offset_y - anchor.y as f32).round() as i64;
+    let (dx, dy) = clamp_delta(&unit.position, dx, dy);
+    if dx == 0 && dy == 0 {
+        return Ok(());
+    }
+    let new_pos = translate(&unit.position, dx, dy);
+
+    let units: Vec<Unit> = ctx.db.unit().game_id().filter(&game_id).collect();
+    if check_shape_collision_items(&unit.shape_type, &new_pos, &unit.size, &units, Some(unit.id)) {
+        return Ok(()); // blocked: the unit stays where it is
+    }
+    let terrains: Vec<Terrain> = ctx.db.terrain().game_id().filter(&game_id).collect();
+    if check_shape_collision_items(&unit.shape_type, &new_pos, &unit.size, &terrains, None) {
+        return Ok(());
+    }
+    ctx.db.unit().id().update(Unit { position: new_pos, ..unit });
+    ctx.db.pointer_drag().connection_id().update(PointerDrag { updated_at: ctx.timestamp, ..drag });
+    Ok(())
 }

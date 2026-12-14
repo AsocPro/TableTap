@@ -12,7 +12,4 @@ import {
 
 export default {
   gameId: __t.u64(),
-  eventType: __t.string(),
-  x: __t.f32(),
-  y: __t.f32(),
 };
