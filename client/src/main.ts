@@ -1,6 +1,9 @@
 import { Game } from "./game";
 import { DbConnection } from "./module_bindings";
-import { allGames, connect, createGame, joinGame, onGames, subscribeGames, type GameRow } from "./net";
+import {
+    allGames, allRulesets, connect, createGame, enforcementName, joinGame, leaveGame, onGames, onRulesets,
+    rulesetLabel, subscribeGames, type GameRow,
+} from "./net";
 
 // The SpacetimeDB server defaults to the host the page was loaded from, so
 // opening the client from another device (e.g. a phone on the same LAN) just
@@ -47,6 +50,11 @@ document.addEventListener("wheel", (e) => {
 const NAME_KEY = "tabletap.playerName";
 const COLOR_KEY = "tabletap.playerColor";
 const DEFAULT_PICKER_COLOR = "#3498db";
+// The ruleset preselected in the Create form
+const DEFAULT_RULESET_KEY = "none";
+// Backoff for building a new connection when the SDK's own reconnect gave up while in a game
+const RECOVER_MIN_DELAY_MS = 1000;
+const RECOVER_MAX_DELAY_MS = 10000;
 
 function label(text: string, control: HTMLElement): HTMLLabelElement {
     const element = document.createElement("label");
@@ -115,11 +123,15 @@ document.addEventListener("DOMContentLoaded", () => {
     createDescription.type = "text";
     createDescription.placeholder = "Description (optional)";
     createDescription.id = "new-game-description";
+    // Filled from the `ruleset_info` rows
+    const createRuleset = document.createElement("select");
+    createRuleset.id = "new-game-ruleset";
+    createRuleset.title = "Ruleset";
     const createButton = document.createElement("button");
     createButton.type = "submit";
     createButton.textContent = "Create game";
     createButton.id = "create-game-btn";
-    createForm.append(createName, createDescription, createButton);
+    createForm.append(createName, createDescription, createRuleset, createButton);
 
     screen.append(title, playerRow, serverInput, status, gamesTitle, gameList, createForm);
     app.appendChild(screen);
@@ -127,7 +139,12 @@ document.addEventListener("DOMContentLoaded", () => {
     let conn: DbConnection | null = null;
     let disconnect: (() => void) | null = null;
     let busy = false;
-    let inGame = false;
+    // The game on screen and its id (null on the start screen)
+    let game: Game | null = null;
+    let gameId: bigint | null = null;
+    // Set while a new connection is being built to get back into `gameId` after the old
+    // one ended for good; counts the attempts for the backoff
+    let recovering = 0;
     // ?game=N joins that game as soon as the games list is in (needs a saved name)
     let autoJoin: bigint | null = null;
     const gameParam = params.get("game");
@@ -150,14 +167,45 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     const playerColor = () => localStorage.getItem(COLOR_KEY) ?? "";
 
-    const enterGame = (activeConn: DbConnection, gameId: bigint) => {
-        inGame = true;
+    const setGameParam = (id: bigint | null) => {
         const url = new URL(window.location.href);
-        url.searchParams.set("game", gameId.toString());
+        if (id === null) url.searchParams.delete("game");
+        else url.searchParams.set("game", id.toString());
         history.replaceState(null, "", url);
+    };
+
+    // Shows the board for `id`, replacing any game already on screen (after a recovery the
+    // new connection gets a fresh Game, so its rows and subscriptions are all consistent)
+    const enterGame = (activeConn: DbConnection, id: bigint) => {
+        game?.dispose();
+        recovering = 0;
+        gameId = id;
+        setGameParam(id);
         app.replaceChildren();
-        const game = new Game(app, activeConn, gameId);
+        game = new Game(app, activeConn, id, () => void leave());
         game.start();
+    };
+
+    // Leave game: leave_game, then back to the start screen on a fresh connection (same
+    // identity through the saved token), so none of the game's row callbacks stay behind.
+    const leave = async () => {
+        const id = gameId;
+        const activeConn = conn;
+        game?.dispose();
+        game = null;
+        gameId = null;
+        recovering = 0;
+        setGameParam(null);
+        app.replaceChildren(screen);
+        if (id !== null && activeConn) {
+            setStatus("Leaving…");
+            try {
+                await leaveGame(activeConn, id);
+            } catch (err) {
+                console.warn("leave_game failed:", err);
+            }
+        }
+        start();
     };
 
     const run = async (action: (activeConn: DbConnection, name: string) => Promise<bigint>) => {
@@ -177,14 +225,26 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
-    const join = (gameId: bigint) => run(async (c, name) => {
-        await joinGame(c, gameId, name, playerColor());
-        return gameId;
+    const join = (id: bigint) => run(async (c, name) => {
+        await joinGame(c, id, name, playerColor());
+        return id;
     });
+
+    const renderRulesets = () => {
+        if (!conn) return;
+        const selected = createRuleset.value || DEFAULT_RULESET_KEY;
+        createRuleset.replaceChildren(...allRulesets(conn).map((info) => {
+            const option = new Option(info.label, info.key);
+            option.title = info.description;
+            return option;
+        }));
+        if ([...createRuleset.options].some((o) => o.value === selected)) createRuleset.value = selected;
+    };
 
     const renderGames = () => {
         if (!conn) return;
-        const games = allGames(conn).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        const c = conn;
+        const games = allGames(c);
         gameList.replaceChildren(...games.map((game: GameRow) => {
             const item = document.createElement("li");
             item.className = "game-item";
@@ -194,7 +254,10 @@ document.addEventListener("DOMContentLoaded", () => {
             name.textContent = game.name;
             const description = document.createElement("span");
             description.textContent = game.description;
-            text.append(name, description);
+            const rules = document.createElement("span");
+            rules.className = "game-rules";
+            rules.textContent = `${rulesetLabel(c, game)} · Rules: ${enforcementName(game)}`;
+            text.append(name, description, rules);
             const button = document.createElement("button");
             button.type = "button";
             button.textContent = "Join";
@@ -211,19 +274,30 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
+    // A new connection to the server in the address field. On the start screen this lists the
+    // games; while recovering it joins `gameId` again and shows a fresh board.
     const start = () => {
         disconnect?.();
         conn = null;
         gameList.replaceChildren();
         const serverUri = normalizeServerUri(serverInput.value);
-        setStatus(`Connecting to ${serverUri}…`);
+        if (!game) setStatus(`Connecting to ${serverUri}…`);
         disconnect = connect(serverUri, {
             onConnect: (c) => {
                 conn = c;
+                const refresh = () => {
+                    renderRulesets();
+                    renderGames();
+                };
                 onGames(c, { insert: renderGames, update: renderGames, delete: renderGames });
+                onRulesets(c, { insert: refresh, update: refresh, delete: refresh });
                 subscribeGames(c, () => {
                     setStatus("");
-                    renderGames();
+                    refresh();
+                    if (recovering > 0 && gameId !== null) {
+                        rejoin(c, gameId);
+                        return;
+                    }
                     if (autoJoin !== null) {
                         const target = autoJoin;
                         autoJoin = null;
@@ -237,14 +311,62 @@ document.addEventListener("DOMContentLoaded", () => {
                 });
             },
             onError: (message) => {
-                if (inGame) {
-                    console.warn(message);
+                conn = null;
+                if (recovering > 0) recover(message);
+                else setStatus(message, true);
+            },
+            // The SDK keeps the connection, its subscriptions and callbacks, and diffs the
+            // cache when it is back; only presence-independent state needs redoing.
+            onReconnecting: (message) => {
+                if (game) game.setConnectionStatus(message);
+                else setStatus(message, true);
+            },
+            onReconnected: (c) => {
+                if (game && gameId !== null) {
+                    game.setConnectionStatus(null);
+                    rejoin(c, gameId);
                 } else {
-                    conn = null;
-                    setStatus(message, true);
+                    setStatus("");
                 }
             },
+            onLost: (message) => {
+                conn = null;
+                if (game) recover(message);
+                else setStatus(message, true);
+            },
         });
+    };
+
+    // Call join_game again with the saved name and color after a reconnect: the player row
+    // survives a dropped connection, but not a wiped database. A new connection (recovery)
+    // also needs a new Game; the SDK's own reconnect keeps the current one.
+    const rejoin = (c: DbConnection, id: bigint) => {
+        const name = localStorage.getItem(NAME_KEY) ?? nameInput.value.trim();
+        joinGame(c, id, name, playerColor()).then(() => {
+            if (recovering > 0) enterGame(c, id);
+        }).catch((err) => {
+            const message = err instanceof Error ? err.message : String(err);
+            console.warn("Rejoining failed:", message);
+            // The game is gone (or we may no longer join): back to the games list
+            game?.dispose();
+            game = null;
+            gameId = null;
+            recovering = 0;
+            setGameParam(null);
+            app.replaceChildren(screen);
+            setStatus(`Could not rejoin game ${id}: ${message}`, true);
+        });
+    };
+
+    // The SDK gave up on the connection while a game is on screen: keep the (stale) board,
+    // and build new connections with backoff until one gets back into the game.
+    const recover = (message: string) => {
+        recovering += 1;
+        const delay = Math.min(RECOVER_MAX_DELAY_MS, RECOVER_MIN_DELAY_MS * 2 ** (recovering - 1));
+        game?.setConnectionStatus(`Connection lost (${message}). Reconnecting in ${Math.ceil(delay / 1000)} s…`);
+        setTimeout(() => {
+            if (recovering > 0 && gameId !== null) start();
+        }, delay);
     };
 
     createForm.addEventListener("submit", (e) => {
@@ -255,7 +377,8 @@ document.addEventListener("DOMContentLoaded", () => {
             createName.focus();
             return;
         }
-        run((c, name) => createGame(c, gameName, createDescription.value.trim(), name, playerColor()));
+        const rulesetKey = createRuleset.value || DEFAULT_RULESET_KEY;
+        run((c, name) => createGame(c, gameName, createDescription.value.trim(), name, playerColor(), rulesetKey));
     });
     serverInput.addEventListener("change", start);
     serverInput.addEventListener("keypress", (e) => {

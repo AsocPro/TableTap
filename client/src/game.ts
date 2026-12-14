@@ -12,7 +12,8 @@ import { AppLayout } from './components/AppLayout';
 import { BOARD_WIDTH, BOARD_HEIGHT } from './board';
 import { PlayersTab } from './tabs/PlayersTab';
 import { CursorLayer } from './components/CursorLayer';
-import { allGames, gameQueries, isOwner, onGames, type GameRow } from './net';
+import { OverrideBanner } from './components/OverrideBanner';
+import { findGame, gameQueries, isOwner, onGames, type GameRow } from './net';
 
 export class Game {
     private boardElement: HTMLDivElement;
@@ -46,10 +47,12 @@ export class Game {
     private actionStates: Map<bigint, GameState> = new Map();
     private renderScheduled: boolean;
     private game_id: bigint;
+    private connectionStatus!: HTMLDivElement;
+    private stopInput: () => void;
 
     // `dbConnection` is already connected, subscribed to `games` (start screen) and joined
-    // to this game.
-    constructor(root: HTMLElement, dbConnection: DbConnection, gameId: bigint) {
+    // to this game. `onLeave` runs when the player presses Leave game.
+    constructor(root: HTMLElement, dbConnection: DbConnection, gameId: bigint, private onLeave: () => void) {
         this.game_id = gameId;
         this.dbConnection = dbConnection;
         dbConnection.subscriptionBuilder()
@@ -113,7 +116,7 @@ export class Game {
         this.setupDatabaseCallbacks();
 
         // Set up input handling
-        handleInput(this.game_id, this.dbConnection, this.canvasLayers.overlay, () => this.selectedAction !== null);
+        this.stopInput = handleInput(this.game_id, this.dbConnection, this.canvasLayers.overlay, () => this.selectedAction !== null);
 
         // Create the tabbed layout and mount it into the app root
         this.createUI(root);
@@ -123,13 +126,26 @@ export class Game {
             if (game.id === this.game_id) this.applyOwner(game);
         };
         onGames(this.dbConnection, { insert: gameChanged, update: (_old, game) => gameChanged(game) });
-        const game = allGames(this.dbConnection).find((g) => g.id === this.game_id);
+        const game = findGame(this.dbConnection, this.game_id);
         if (game) this.applyOwner(game);
     }
 
     private applyOwner(game: GameRow) {
         this.setupTab.setCanClearAll(isOwner(this.dbConnection, game));
-        this.playersTab.setOwner(game.owner);
+        this.playersTab.setGame(game);
+    }
+
+    // Connection state shown above the board: a message while the connection is down, null
+    // once it is back.
+    setConnectionStatus(message: string | null) {
+        this.connectionStatus.textContent = message ?? '';
+        this.connectionStatus.hidden = message === null;
+    }
+
+    // Removes the document/window input listeners. Row callbacks stay registered on the
+    // connection, so the caller disconnects it (or it is already gone) after this.
+    dispose() {
+        this.stopInput();
     }
 
     private setupEntityCallbacks<T extends { id: bigint }>(
@@ -309,14 +325,24 @@ export class Game {
         const playersContent = document.createElement('div');
 
         this.setupTab = new GameSetupTab(setupContent, this.dbConnection, this.canvasLayers.overlay, this.game_id);
-        this.playersTab = new PlayersTab(playersContent, this.dbConnection, this.game_id);
+        this.playersTab = new PlayersTab(playersContent, this.dbConnection, this.game_id, () => this.onLeave());
         new ActionsTab(actionsContent, this.dbConnection, this.game_id);
         new Chat(chatContent, this.dbConnection, this.game_id);
         new ActionLog(logContent, this.dbConnection, (actionId) => this.drawFromGameState(actionId));
 
         this.boardView = new BoardView(this.boardElement, (zoom) => this.onZoomChange(zoom));
 
-        const layout = new AppLayout(this.boardView.element, [
+        // Connection state and override requests sit above the board
+        this.connectionStatus = document.createElement('div');
+        this.connectionStatus.className = 'connection-status';
+        this.connectionStatus.id = 'connection-status';
+        this.connectionStatus.hidden = true;
+        const overrides = new OverrideBanner(this.dbConnection, this.game_id);
+        const boardColumn = document.createElement('div');
+        boardColumn.className = 'board-column';
+        boardColumn.append(this.connectionStatus, overrides.element, this.boardView.element);
+
+        const layout = new AppLayout(boardColumn, [
             { id: 'setup', label: 'Setup', content: setupContent },
             { id: 'actions', label: 'Actions', content: actionsContent },
             { id: 'chat', label: 'Chat', content: chatContent },

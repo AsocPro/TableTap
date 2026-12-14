@@ -1,18 +1,26 @@
-// Network adapter for the step 2 players/presence contract (docs/STEP2_PLAYERS_CONTRACT.md).
-// This is the only module that touches the `games` owner column, the `player` and `cursor`
-// tables, and the `create_game` / `join_game` / `pointer` reducers. Everything else in the
-// client goes through the functions and types exported here.
+// Network adapter for the step 2 players/presence contract (docs/STEP2_PLAYERS_CONTRACT.md)
+// and the step 3 engine contract (docs/STEP3_ENGINE_CONTRACT.md). This is the only module
+// that touches the `games` owner/ruleset/enforcement columns, the `player`, `cursor`,
+// `ruleset_info` and `override_request` tables, and the lobby, pointer and enforcement
+// reducers. Everything else in the client goes through the functions and types exported here.
 import { DbConnection } from './module_bindings';
 import type { EventContext } from './module_bindings';
 import type { Identity, ConnectionId } from 'spacetimedb';
 import { logReducerError } from './reducerErrors';
-import type { Game, Player, Cursor } from './module_bindings/types';
+import type {
+    Game, Player, Cursor, RulesetInfo, OverrideRequest, RulesetKind, EnforcementMode,
+} from './module_bindings/types';
 import { PointerKind as PointerKindEnum } from './module_bindings/types';
 
 export type GameRow = Game;
 export type PlayerRow = Player;
 export type CursorRow = Cursor;
+export type RulesetInfoRow = RulesetInfo;
+export type OverrideRequestRow = OverrideRequest;
 export type PointerKind = 'Down' | 'Move' | 'Up' | 'Cancel';
+export type EnforcementName = EnforcementMode['tag'];
+export type OverrideStatusName = OverrideRequest['status']['tag'];
+export const ENFORCEMENT_MODES: EnforcementName[] = ['Off', 'Assisted', 'Strict'];
 
 export interface RowListener<T> {
     insert?: (row: T) => void;
@@ -32,9 +40,16 @@ function listen<T>(t: Table<T>, listener: RowListener<T>) {
     if (listener.delete) { const cb = listener.delete; t.onDelete((_ctx, row) => cb(row)); }
 }
 
+function byId<T extends { id: bigint }>(a: T, b: T) {
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
 // ---------- Connection ----------
 
 const DATABASE_NAME = 'tabletap';
+// The SDK's automatic reconnect backs off from 1 s; cap the wait so a client comes back soon
+// after a module publish or a server restart.
+const RECONNECT_MAX_DELAY_MS = 8000;
 
 // The auth token is kept per server so a reload keeps the same identity (and so the same
 // player rows). A token the server no longer accepts (e.g. an in-memory dev server that was
@@ -44,35 +59,70 @@ function tokenKey(serverUri: string) {
 }
 
 export interface ConnectHandlers {
+    // First successful connection (a retry without the saved token builds a new connection,
+    // so use the one passed here).
     onConnect: (conn: DbConnection) => void;
+    // The first connection failed.
     onError: (message: string) => void;
+    // An established connection dropped; the SDK is retrying with backoff. The connection
+    // object, its subscriptions and its row callbacks are kept.
+    onReconnecting?: (message: string) => void;
+    // The SDK reconnected the same connection. Subscriptions are replayed afterwards and the
+    // client cache is diffed against the fresh rows (insert/update/delete callbacks fire).
+    onReconnected?: (conn: DbConnection) => void;
+    // The connection ended for good (e.g. the server no longer accepts the token). The caller
+    // decides whether to connect again from scratch.
+    onLost?: (message: string) => void;
 }
 
-// The connection is handed to `onConnect` (a retry builds a new one, so use that one).
-// Returns a function that disconnects whichever connection is current.
+// Returns a function that disconnects whichever connection is current. Disconnecting through
+// it never reports onLost/onReconnecting.
 export function connect(serverUri: string, handlers: ConnectHandlers): () => void {
     const saved = localStorage.getItem(tokenKey(serverUri)) ?? undefined;
     let closed = false;
+    let connected = false;
     const build = (token: string | undefined): DbConnection => DbConnection.builder()
         .withUri(serverUri)
         .withDatabaseName(DATABASE_NAME)
         .withToken(token)
+        .withAutomaticReconnect({ maxDelayMs: RECONNECT_MAX_DELAY_MS })
         .onConnect((conn, _identity, newToken) => {
+            if (closed) return;
+            connected = true;
             localStorage.setItem(tokenKey(serverUri), newToken);
             handlers.onConnect(conn);
         })
-        .onConnectError((_ctx, error) => {
+        .onAutomaticReconnect((conn) => {
             if (closed) return;
+            handlers.onReconnected?.(conn);
+        })
+        .onConnectError((_ctx, error, nextAttempt, delayMs) => {
+            if (closed) return;
+            const message = error?.message ?? String(error);
+            if (connected) {
+                // A failed reconnect attempt
+                if (nextAttempt !== undefined) {
+                    handlers.onReconnecting?.(`Reconnecting in ${Math.ceil((delayMs ?? 0) / 1000)} s (${message})`);
+                } else {
+                    handlers.onLost?.(message);
+                }
+                return;
+            }
             if (token !== undefined) {
                 localStorage.removeItem(tokenKey(serverUri));
                 current = build(undefined);
                 return;
             }
-            handlers.onError(error?.message ?? String(error));
+            handlers.onError(message);
         })
-        .onDisconnect((_ctx, error) => {
+        .onDisconnect((_ctx, error, nextAttempt, delayMs) => {
             if (closed) return;
-            handlers.onError(error ? `Disconnected: ${error.message}` : 'Disconnected');
+            const reason = error ? error.message : 'connection closed';
+            if (nextAttempt !== undefined) {
+                handlers.onReconnecting?.(`Connection lost, reconnecting in ${Math.ceil((delayMs ?? 0) / 1000)} s (${reason})`);
+            } else {
+                handlers.onLost?.(`Disconnected: ${reason}`);
+            }
         })
         .build();
     let current = build(saved);
@@ -90,12 +140,12 @@ export function ownConnectionId(conn: DbConnection): ConnectionId {
     return conn.connectionId;
 }
 
-// ---------- Games (start screen) ----------
+// ---------- Games and rulesets (start screen) ----------
 
 export function subscribeGames(conn: DbConnection, onApplied?: () => void) {
     conn.subscriptionBuilder()
         .onApplied(() => onApplied?.())
-        .subscribe(['SELECT * FROM games']);
+        .subscribe(['SELECT * FROM games', 'SELECT * FROM ruleset_info']);
 }
 
 export function onGames(conn: DbConnection, listener: RowListener<GameRow>) {
@@ -103,7 +153,11 @@ export function onGames(conn: DbConnection, listener: RowListener<GameRow>) {
 }
 
 export function allGames(conn: DbConnection): GameRow[] {
-    return [...conn.db.games.iter()];
+    return [...conn.db.games.iter()].sort(byId);
+}
+
+export function findGame(conn: DbConnection, gameId: bigint): GameRow | undefined {
+    return conn.db.games.id.find(gameId) ?? undefined;
 }
 
 export function isOwner(conn: DbConnection, game: GameRow | undefined): boolean {
@@ -111,16 +165,44 @@ export function isOwner(conn: DbConnection, game: GameRow | undefined): boolean 
     return !!game && !!me && game.owner.isEqual(me);
 }
 
+export function onRulesets(conn: DbConnection, listener: RowListener<RulesetInfoRow>) {
+    listen<RulesetInfoRow>(conn.db.ruleset_info, listener);
+}
+
+// The rulesets this module offers, in key order
+export function allRulesets(conn: DbConnection): RulesetInfoRow[] {
+    return [...conn.db.ruleset_info.iter()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
+// The `ruleset_info` label of a game's ruleset (the enum name if the row is not in yet)
+export function rulesetLabel(conn: DbConnection, game: GameRow): string {
+    const info = allRulesets(conn).find((r) => r.kind.tag === game.ruleset.tag);
+    return info?.label ?? game.ruleset.tag;
+}
+
+export function enforcementName(game: GameRow): EnforcementName {
+    return game.enforcement.tag;
+}
+
 export function joinGame(conn: DbConnection, gameId: bigint, playerName: string, color: string): Promise<void> {
     return conn.reducers.joinGame({ gameId, playerName, color });
 }
 
+export function leaveGame(conn: DbConnection, gameId: bigint): Promise<void> {
+    return conn.reducers.leaveGame({ gameId });
+}
+
 // create_game does not return the new id, so once the reducer has been applied the newest
 // game owned by this identity is taken as the one just created.
+// `rulesetKey` is a `ruleset_info.key`.
 export async function createGame(
-    conn: DbConnection, name: string, description: string, playerName: string, color: string
+    conn: DbConnection, name: string, description: string, playerName: string, color: string,
+    rulesetKey: string,
 ): Promise<bigint> {
-    await conn.reducers.createGame({ name, description, playerName, color });
+    const info = allRulesets(conn).find((r) => r.key === rulesetKey);
+    if (!info) throw new Error(`Unknown ruleset ${rulesetKey}`);
+    const ruleset: RulesetKind = info.kind;
+    await conn.reducers.createGame({ name, description, playerName, color, ruleset });
     const mine = allGames(conn).filter((g) => isOwner(conn, g));
     if (mine.length === 0) throw new Error('Game created, but it is not visible yet');
     return mine.reduce((a, b) => (b.id > a.id ? b : a)).id;
@@ -132,6 +214,7 @@ export function gameQueries(gameId: bigint): string[] {
     return [
         `SELECT * FROM player WHERE game_id = ${gameId}`,
         `SELECT * FROM cursor WHERE game_id = ${gameId}`,
+        `SELECT * FROM override_request WHERE game_id = ${gameId}`,
     ];
 }
 
@@ -144,5 +227,33 @@ export function onCursors(conn: DbConnection, listener: RowListener<CursorRow>) 
 }
 
 export function sendPointer(conn: DbConnection, gameId: bigint, kind: PointerKind, x: number, y: number) {
+    // While the connection is down (the SDK is reconnecting) a call would only fail
+    if (!conn.isActive) return;
     conn.reducers.pointer({ gameId, kind: PointerKindEnum[kind], x, y }).catch(logReducerError);
+}
+
+// ---------- Enforcement and overrides ----------
+
+export function setEnforcement(conn: DbConnection, gameId: bigint, mode: EnforcementName): Promise<void> {
+    return conn.reducers.setEnforcement({ gameId, mode: { tag: mode } as EnforcementMode });
+}
+
+export function onOverrideRequests(conn: DbConnection, listener: RowListener<OverrideRequestRow>) {
+    listen<OverrideRequestRow>(conn.db.override_request, listener);
+}
+
+export function overrideStatus(row: OverrideRequestRow): OverrideStatusName {
+    return row.status.tag;
+}
+
+export function requestOverride(conn: DbConnection, gameId: bigint, requestId: bigint, note: string): Promise<void> {
+    return conn.reducers.requestOverride({ gameId, requestId, note });
+}
+
+export function resolveOverride(conn: DbConnection, gameId: bigint, requestId: bigint, approve: boolean): Promise<void> {
+    return conn.reducers.resolveOverride({ gameId, requestId, approve });
+}
+
+export function cancelOverride(conn: DbConnection, gameId: bigint, requestId: bigint): Promise<void> {
+    return conn.reducers.cancelOverride({ gameId, requestId });
 }

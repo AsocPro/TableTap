@@ -1,24 +1,68 @@
 import { DbConnection } from '../module_bindings';
 import type { Identity } from 'spacetimedb';
-import { onPlayers, ownIdentity, type PlayerRow } from '../net';
+import {
+    ENFORCEMENT_MODES, enforcementName, isOwner, onPlayers, onRulesets, ownIdentity, rulesetLabel,
+    setEnforcement, type EnforcementName, type GameRow, type PlayerRow,
+} from '../net';
 
-// Lists the game's `player` rows: color swatch, name, online dot and an owner badge.
-// Everything shown comes straight from subscribed rows; text is set with textContent.
+// Header "Ruleset: {label} · Rules: {mode}" (the owner gets a select that calls
+// set_enforcement), a Leave game button, and the game's `player` rows: color swatch, name,
+// online dot and an owner badge. Everything shown comes straight from subscribed rows; text
+// is set with textContent.
 export class PlayersTab {
     private list: HTMLUListElement;
     private players = new Map<bigint, PlayerRow>();
     private owner: Identity | undefined;
+    private game: GameRow | undefined;
+    private rulesetText: HTMLSpanElement;
+    private modeText: HTMLSpanElement;
+    private modeSelect: HTMLSelectElement;
+    private modeError: HTMLDivElement;
 
-    constructor(container: HTMLDivElement, private dbConnection: DbConnection, private gameId: bigint) {
+    constructor(container: HTMLDivElement, private dbConnection: DbConnection, private gameId: bigint,
+                onLeave: () => void) {
+        const rules = document.createElement('div');
+        rules.className = 'rules-header';
+        rules.id = 'rules-header';
+        this.rulesetText = document.createElement('span');
+        this.rulesetText.id = 'ruleset-label';
+        const separator = document.createElement('span');
+        separator.textContent = ' · Rules: ';
+        this.modeText = document.createElement('span');
+        this.modeText.id = 'enforcement-label';
+        this.modeSelect = document.createElement('select');
+        this.modeSelect.id = 'enforcement-select';
+        this.modeSelect.append(...ENFORCEMENT_MODES.map((mode) => new Option(mode, mode)));
+        this.modeSelect.hidden = true;
+        this.modeSelect.addEventListener('change', () => this.changeMode(this.modeSelect.value as EnforcementName));
+        rules.append(this.rulesetText, separator, this.modeText, this.modeSelect);
+
+        this.modeError = document.createElement('div');
+        this.modeError.className = 'rules-error';
+        this.modeError.hidden = true;
+
+        const leave = document.createElement('button');
+        leave.type = 'button';
+        leave.id = 'leave-game-btn';
+        leave.className = 'leave-game';
+        leave.textContent = 'Leave game';
+        leave.title = 'Leave this game and go back to the games list';
+        leave.addEventListener('click', onLeave);
+
         const title = document.createElement('h3');
         title.textContent = 'Players';
-        title.style.margin = '0 0 10px';
+        title.style.margin = '10px 0';
 
         this.list = document.createElement('ul');
         this.list.className = 'player-list';
 
-        container.appendChild(title);
-        container.appendChild(this.list);
+        container.append(rules, this.modeError, leave, title, this.list);
+
+        onRulesets(dbConnection, {
+            insert: () => this.renderRules(),
+            update: () => this.renderRules(),
+            delete: () => this.renderRules(),
+        });
 
         onPlayers(dbConnection, {
             insert: (row) => this.upsert(row),
@@ -29,9 +73,34 @@ export class PlayersTab {
         });
     }
 
-    setOwner(owner: Identity | undefined) {
-        this.owner = owner;
+    // The game's `games` row changed (owner, ruleset, enforcement)
+    setGame(game: GameRow) {
+        this.game = game;
+        this.owner = game.owner;
+        this.renderRules();
         this.render();
+    }
+
+    private renderRules() {
+        const game = this.game;
+        if (!game) return;
+        this.rulesetText.textContent = `Ruleset: ${rulesetLabel(this.dbConnection, game)}`;
+        const mode = enforcementName(game);
+        const owner = isOwner(this.dbConnection, game);
+        this.modeText.textContent = mode;
+        this.modeText.hidden = owner;
+        this.modeSelect.hidden = !owner;
+        this.modeSelect.value = mode;
+    }
+
+    private changeMode(mode: EnforcementName) {
+        this.modeError.hidden = true;
+        setEnforcement(this.dbConnection, this.gameId, mode).catch((err) => {
+            this.modeError.textContent = err instanceof Error ? err.message : String(err);
+            this.modeError.hidden = false;
+            // Show the server's value again
+            this.renderRules();
+        });
     }
 
     private upsert(row: PlayerRow) {

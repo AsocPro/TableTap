@@ -17,12 +17,16 @@ const MIN_MOVE_INTERVAL_MS = 15;
 //   hover from them. Touch has no hover, so only the active finger's moves are sent.
 // - A second finger (pan/zoom, see BoardView), pointercancel, window blur and the tab
 //   becoming hidden all send Cancel, which releases any drag.
+//
+// Returns a function that removes the document/window listeners (used when leaving the game).
 export function handleInput(
     game_id: bigint,
     dbConnection: DbConnection,
     canvas: HTMLCanvasElement,
     isHistoricalView: () => boolean
-) {
+): () => void {
+    const controller = new AbortController();
+    const signal = controller.signal;
     // Pointer id of the press that was sent as Down (null when nothing is pressed)
     let activePointer: number | null = null;
     let lastX = 0;
@@ -87,7 +91,7 @@ export function handleInput(
         flushMove();
         activePointer = event.pointerId;
         send('Down', point.x, point.y);
-    });
+    }, { signal });
 
     document.addEventListener('pointermove', (event) => {
         const isActive = event.pointerId === activePointer;
@@ -95,7 +99,7 @@ export function handleInput(
         if (isActive) event.preventDefault();
         pendingMove = track(event);
         requestFrame();
-    });
+    }, { signal });
 
     document.addEventListener('pointerup', (event) => {
         if (event.pointerId !== activePointer) return;
@@ -104,13 +108,15 @@ export function handleInput(
         flushMove();
         activePointer = null;
         send('Up', point.x, point.y);
-    });
+    }, { signal });
 
     document.addEventListener('pointercancel', (event) => {
         if (activePointer === null || event.pointerId === activePointer) cancel();
-    });
-    window.addEventListener('blur', cancel);
+    }, { signal });
+    window.addEventListener('blur', cancel, { signal });
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') cancel();
-    });
+    }, { signal });
+
+    return () => controller.abort();
 }
