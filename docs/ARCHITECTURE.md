@@ -10,9 +10,9 @@ direction is in [RULESETS.md](RULESETS.md); the rules to follow are in
  browser (client/)                          SpacetimeDB 2.18 (server/)
  ─────────────────                          ──────────────────────────
  main.ts  start screen ──► Game ──WebSocket──► reducers (lib.rs)
- input.ts pointer events ─► handleMouseEvent ─┘   │ write
- game.ts  subscriptions ◄── row diffs ◄──────── tables (all public)
- renderer.ts 4 canvases (terrain/underlay/units/overlay)
+ input.ts pointer events ─► pointer ──────────┘   │ write
+ game.ts  subscriptions ◄── row diffs ◄──────── tables
+ renderer.ts 4 canvases (terrain/underlay/units/overlay) + cursor layer
 ```
 
 - The server is a single Rust file, `server/src/lib.rs` (709 lines). It is compiled to WASM and runs inside SpacetimeDB.
@@ -60,14 +60,17 @@ Shape encoding:
 
 | File | Role |
 |---|---|
-| `main.ts` | Start screen (game id, server address, `?game=`, `?server=`); blocks iOS gestures |
-| `game.ts` | Connects to the module `tabletap` and subscribes `WHERE game_id = N` to unit, terrain, action, underlay and overlay. Keeps a local mirror of these as a `GameState`. Four canvases, each with its own dirty flag, redrawn on `requestAnimationFrame`. History replay through `drawFromGameState` |
+| `main.ts` | Start screen: player name + color (remembered in localStorage), server address (`?server=`), live games list (`SELECT * FROM games`) with Join buttons, Create game form. Calls `join_game` / `create_game`, then hands the connected `DbConnection` to `Game`. `?game=N` joins directly with the saved name (asks for one if none is saved). Blocks iOS gestures |
+| `net.ts` | Adapter for the step 2 contract (docs/STEP2_PLAYERS_CONTRACT.md): connection + per-server auth token in localStorage (so a reload keeps the identity and player rows; a rejected token is dropped and the connection retried), `games` / `player` / `cursor` rows and listeners, `create_game` / `join_game` / `pointer`. The only module that touches those tables and reducers |
+| `game.ts` | Takes the connection from `main.ts` and subscribes `WHERE game_id = N` to unit, terrain, action, underlay, overlay, player and cursor. Keeps a local mirror of the shape tables as a `GameState`. Four shape canvases with their own dirty flags plus the cursor layer, redrawn on `requestAnimationFrame`. History replay through `drawFromGameState`. Shows Clear All only when the `games` row's `owner` is this identity |
 | `renderer.ts` | Draws shapes. Treats non-traversable terrain specially (black border), which ties a game rule to the visuals |
 | `board.ts` | 600×400 constants (duplicated from the server); `boardPoint()` converts screen to board coordinates without needing to know the zoom |
-| `input.ts` | Turns mouse and touch events into `handleMouseEvent`. Sends moves **even when not dragging**, on purpose, for future live cursors. Sends absolute (float) board coordinates only; the server computes the movement |
+| `input.ts` | Pointer Events → `pointer(game_id, Down/Move/Up/Cancel, x, y)` with absolute float board coordinates. Moves are coalesced to one per animation frame (latest position, capped at ~60 Hz), a pending move is flushed before Down/Up, mouse/pen moves are sent **even when nothing is pressed** (server-side cursors and hover), touch sends only the pressing finger's moves. A second finger, `pointercancel`, window blur and the tab becoming hidden send Cancel. A history snapshot on screen blocks Down only |
+| `components/CursorLayer.ts` | Top canvas (z 5, `pointer-events: none`) drawing every `cursor` row except this connection's: arrow in the player's color, name label, a circle when pressed, dashed ring around `hover_unit`. Positions are smoothed towards the latest row (cosmetic). Scales with zoom like the other layers; arrow and label keep a constant screen size |
 | `components/BoardView.ts` | Zoom and pan (buttons, ctrl+wheel, middle-drag, pinch). View-only, which is fine |
 | `components/AppLayout.ts` | Side panel on desktop, bottom sheet on mobile. Generic |
-| `tabs/GameSetupTab.ts` | Builds shapes from form fields and calls the typed `add_*` reducers. Delete modes exist only in the client |
+| `tabs/GameSetupTab.ts` | Builds shapes from form fields and calls the typed `add_*` reducers. Delete modes exist only in the client: a capture-phase `pointerdown` listener swallows board presses in delete mode and the following click deletes. Clear All is hidden unless `setCanClearAll(true)` |
+| `tabs/PlayersTab.ts` | The game's `player` rows: color swatch, name, "(you)", owner badge, online dot |
 | `tabs/ActionsTab.ts` | "Roll Dice" button |
 | `components/Chat.ts`, `ActionLog.ts` | Chat and log panels |
 | `module_bindings/` | Generated. Do not edit |
@@ -88,4 +91,4 @@ Client:
 8. ~~**Chat never displays messages.** `Chat.ts:89` checks `action.action_type`, but the binding field is `actionType`.~~ Fixed on `fix-client-defects`: uses `actionType`, and the callbacks are typed with the generated `Action`.
 9. ~~**XSS:** `Chat.ts:121` puts chat text into the page with `innerHTML`.~~ Fixed: chat and log text is set with `textContent`, and the client no longer uses `innerHTML` anywhere.
 10. ~~A live update that arrives while a historical snapshot is shown overwrites the snapshot (`game.ts:207`).~~ Fixed: while a snapshot is shown, live updates only update the mirror; `render()` draws the displayed state, and "Reset View" repaints every layer.
-11. ~~In delete mode, a click also sends `mousedown`, which starts a drag.~~ Fixed: capture-phase listeners on the board swallow the primary mousedown / single-finger touchstart in delete mode before `input.ts` sees it (moves and mouseups are still sent). Delete mode is still client-only tool state; it should become server-side per-player tool state (RULESETS.md).
+11. ~~In delete mode, a click also sends `mousedown`, which starts a drag.~~ Fixed: a capture-phase listener on the board swallows the primary `pointerdown` in delete mode before `input.ts` sees it (moves are still sent). Delete mode is still client-only tool state; it should become server-side per-player tool state (RULESETS.md).
