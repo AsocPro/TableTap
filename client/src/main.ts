@@ -77,7 +77,7 @@ document.addEventListener("DOMContentLoaded", () => {
             gameId = BigInt(value);
         }
         const serverUri = normalizeServerUri(serverInput.value);
-        app.innerHTML = "";
+        app.replaceChildren();
         const game = new Game(app, gameId, serverUri);
         game.start();
     };

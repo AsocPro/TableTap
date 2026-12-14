@@ -85,7 +85,7 @@ Server:
 
 Client:
 
-8. **Chat never displays messages.** `Chat.ts:89` checks `action.action_type`, but the binding field is `actionType`.
-9. **XSS:** `Chat.ts:121` puts chat text into the page with `innerHTML`.
-10. A live update that arrives while a historical snapshot is shown overwrites the snapshot (`game.ts:207`).
-11. In delete mode, a click also sends `mousedown`, which starts a drag.
+8. ~~**Chat never displays messages.** `Chat.ts:89` checks `action.action_type`, but the binding field is `actionType`.~~ Fixed on `fix-client-defects`: uses `actionType`, and the callbacks are typed with the generated `Action`.
+9. ~~**XSS:** `Chat.ts:121` puts chat text into the page with `innerHTML`.~~ Fixed: chat and log text is set with `textContent`, and the client no longer uses `innerHTML` anywhere.
+10. ~~A live update that arrives while a historical snapshot is shown overwrites the snapshot (`game.ts:207`).~~ Fixed: while a snapshot is shown, live updates only update the mirror; `render()` draws the displayed state, and "Reset View" repaints every layer.
+11. ~~In delete mode, a click also sends `mousedown`, which starts a drag.~~ Fixed: capture-phase listeners on the board swallow the primary mousedown / single-finger touchstart in delete mode before `input.ts` sees it (moves and mouseups are still sent). Delete mode is still client-only tool state; it should become server-side per-player tool state (RULESETS.md).

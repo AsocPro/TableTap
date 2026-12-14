@@ -2,7 +2,7 @@ import { Renderer } from "./renderer";
 import { handleInput } from "./input";
 import { DbConnection } from './module_bindings';
 import type { EventContext } from './module_bindings';
-import type { Unit, Terrain, Underlay, Overlay, GameState } from './module_bindings/types';
+import type { Action, Unit, Terrain, Underlay, Overlay, GameState } from './module_bindings/types';
 import { GameSetupTab } from './tabs/GameSetupTab';
 import { ActionsTab } from './tabs/ActionsTab';
 import { ActionLog } from './components/ActionLog';
@@ -35,8 +35,9 @@ export class Game {
     private currentGameState: GameState;
     private renderer: Renderer;
     private dbConnection: DbConnection;
-    private selectedAction: number | null = null;
-    private actionStates: Map<number, GameState> = new Map();
+    // Id of the action whose snapshot is shown instead of the live board (view-only, local)
+    private selectedAction: bigint | null = null;
+    private actionStates: Map<bigint, GameState> = new Map();
     private renderScheduled: boolean;
     private game_id: bigint;
 
@@ -171,7 +172,7 @@ export class Game {
         );
 
         // Handle action data to extract game states
-        const actionCallback = (_ctx: EventContext, action: any) => {
+        const actionCallback = (_ctx: EventContext, action: Action) => {
             if (action.gameState) {
                 this.actionStates.set(action.id, action.gameState);
             }
@@ -196,28 +197,44 @@ export class Game {
             layer.height = Math.round(BOARD_HEIGHT * zoom * pixelRatio);
         }
         this.renderer.setScale(this.canvasLayers.terrain.width / BOARD_WIDTH);
-        this.forceRenderGameState(this.selectedAction !== null
-            ? this.actionStates.get(this.selectedAction) ?? this.currentGameState
-            : this.currentGameState);
+        this.forceRender();
     }
 
-    private markLayerDirty(layer: keyof typeof this.dirtyLayers) {
-      this.dirtyLayers[layer] = true;
-      if (!this.renderScheduled) {
-        this.renderScheduled = true;
-        requestAnimationFrame(this.render.bind(this, this.currentGameState));
-      }
+    // The state on screen: the selected history snapshot, or the live mirror
+    private displayedGameState(): GameState {
+        if (this.selectedAction !== null) {
+            return this.actionStates.get(this.selectedAction) ?? this.currentGameState;
+        }
+        return this.currentGameState;
     }
-    private forceRenderGameState(gameState: GameState) {
+
+    // Called for live table changes. The live mirror is already updated; while a history
+    // snapshot is shown, nothing is repainted (returning to live repaints every layer).
+    private markLayerDirty(layer: keyof typeof this.dirtyLayers) {
+      if (this.selectedAction !== null) return;
+      this.dirtyLayers[layer] = true;
+      this.scheduleRender();
+    }
+
+    private forceRender() {
         for (const key of Object.keys(this.dirtyLayers)) {
             this.dirtyLayers[key as keyof typeof this.dirtyLayers] = true;
         }
-        requestAnimationFrame(this.render.bind(this, gameState));
+        this.scheduleRender();
     }
 
+    private scheduleRender() {
+      if (!this.renderScheduled) {
+        this.renderScheduled = true;
+        requestAnimationFrame(() => this.render());
+      }
+    }
 
-    private render(gameState: GameState) {
+    // Draws whatever is displayed at frame time, so a frame scheduled before switching
+    // between live and history never paints the wrong state.
+    private render() {
       this.renderScheduled = false;
+      const gameState = this.displayedGameState();
 
       if (this.dirtyLayers.terrain) {
         this.renderer.clearLayer('terrain');
@@ -242,25 +259,24 @@ export class Game {
     }
 
     // Draw from a specific action state instead of live data
-    public drawFromGameState(actionId: number | null) {
+    public drawFromGameState(actionId: bigint | null) {
         if (actionId === null) {
             // Reset to live data
             this.selectedAction = null;
-            this.forceRenderGameState(this.currentGameState);
+            this.forceRender();
             return;
         }
 
         if (this.actionStates.has(actionId)) {
             this.selectedAction = actionId;
-            const gameState = this.actionStates.get(actionId)!;
-            this.forceRenderGameState(gameState);
+            this.forceRender();
         } else {
             console.error(`Action with ID ${actionId} not found`);
         }
     }
 
     start() {
-        this.forceRenderGameState(this.currentGameState);
+        this.forceRender();
     }
 
     private createUI(root: HTMLElement) {
