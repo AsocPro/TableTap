@@ -68,3 +68,7 @@ Nothing here blocks new feature work.
 ### 10. Dagger engine prunes its cache on a nearly full disk
 - The engine's GC targets `min-free-space` = 47 GB (`dagger core engine local-cache min-free-space`). With ~14 GB free on `/`, it prunes almost everything after each run (the worker dir was 28 MB), so every `make` recompiles all crates (~4.5 min) and re-downloads rust-std. Not a pipeline bug: free disk space, or lower the engine's GC thresholds in its `engine.toml`, to get caching back.
 
+
+## Client reconnect after a schema publish
+- **What:** In SpacetimeDB 2.18, a publish that appends columns or removes a table disconnects every client. The spike confirmed `onDisconnect` fires without an error and the SDK does **not** reconnect.
+- **To do:** Have the client reconnect with backoff, resubscribe, and call `join_game` again. Do this together with step 4, or sooner.

@@ -58,6 +58,7 @@ A panel or widget is visible to a sender when:
 - `One`: `viewer == Some(sender)`.
 
 ### Views (public)
+Declare both views with `primary_key = id` (see the STEP4 spike results), so that clients receive `onUpdate`.
 - `my_panel(ctx: &ViewContext) -> Vec<Panel>`: the panels visible to the sender.
 - `my_widget(ctx: &ViewContext) -> Vec<MyWidget>`: the widgets visible to the sender. `MyWidget` has every `widget` field plus `active: bool`, which is true when `kind == Toggle` and the caller's `player.tool == widget.tool` for this game.
 

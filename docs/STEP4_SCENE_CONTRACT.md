@@ -13,6 +13,17 @@ After this step, the client renders **only** `layer`, `scene_shape`, `my_ui_shap
 - **Per-player feedback uses a private `ui_shape` table, exposed through a per-sender `#[view]`.** No row-level security.
 - **Hit testing is generic.** It runs over `scene_shape` rows with `hittable = true`, and the ruleset receives the hit.
 
+## Spike results (2026-12-14, SpacetimeDB 2.18.0, verified against a live server)
+- **Per-sender views work.** `SELECT * FROM my_ui_shape WHERE game_id = N` is accepted as a subscription, and so are compound filters. Each identity sees only its own rows, and updates are pushed live. The private base table can't be subscribed to and isn't generated in the bindings.
+- **Declare views with a primary key:** `#[spacetimedb::view(accessor = my_ui_shape, public, primary_key = id)]`.
+  - Without it, an update arrives as an insert of the new row followed by a delete of the old one, both with the same id. A client-side map keyed by id would end up dropping the new row.
+  - With it, the client gets `onUpdate`.
+  - `public` is required on every view.
+- **`#[default]` works for appended columns** with f32 (`600.0`), String (`"#f0f0f0"`, a string literal), unit-enum (`Kind::Beta`) and `None` values. Existing rows get the defaults. Appending columns **disconnects every client**, so the client must reconnect on its own (see FOLLOWUPS).
+- **Changing a table from public to private** is allowed with `--delete-data=never` and doesn't disconnect anyone. **But it leaks:** clients already subscribed keep receiving rows, and a new client sending the identical query text is still accepted while the old subscription is alive. Always make this change in the same publish as a change that disconnects all clients. Step 4 does that already, because it also appends columns.
+- **Removing a table** works only when the table is empty. A publish that removes a table with rows is rejected and the old module keeps running. Clear the table first, with a reducer or with owner SQL.
+- **`Vec<Point2>` and `Option<u64>`** work in subscriptions and in the generated TS. An `Option` reaches the client as `undefined` or a bigint. Enums reach it as `{tag, value}`.
+
 ## Order of work
 1. **Spike (server, before anything else).** Publish a throwaway module and confirm:
    - `SELECT * FROM my_ui_shape WHERE game_id = N` works as a subscription.
@@ -78,7 +89,7 @@ The column order below is final.
 
 ### `ui_shape` (private)
 - Same columns as `scene_shape`, with one addition: `viewer: Identity` (btree), placed right after `game_id`.
-- Exposed by the view `#[view(accessor = my_ui_shape, public)] fn my_ui_shape(ctx: &ViewContext) -> Vec<UiShape>`, which returns the rows where `viewer == ctx.sender()`.
+- Exposed by the view `#[spacetimedb::view(accessor = my_ui_shape, public, primary_key = id)] fn my_ui_shape(ctx: &ViewContext) -> Vec<UiShape>`, which returns the rows where `viewer == ctx.sender()`.
 
 ### `snapshot` (public)
 

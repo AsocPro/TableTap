@@ -30,6 +30,9 @@ These are the rules for new work. The reasons are in [ARCHITECTURE.md](ARCHITECT
   - You may append enum variants (never remove, rename or reorder them, and the enum's layout size/alignment must not change).
   - You may remove a table only once it is **empty** (it disconnects active clients). Removing a non-empty table fails.
   - **Never** remove, rename, reorder or retype columns, add `unique`/`primary_key`, change whether a table is scheduled, or rename an index accessor.
+  - Appending columns disconnects every client. **The client must reconnect and resubscribe on its own** after a publish.
+  - Making a public table private does *not* disconnect clients, and anyone already subscribed keeps receiving rows. Always ship that change together with a change that disconnects every client. This was verified against a live 2.18 server; see the STEP4 contract's spike results.
+  - Declare every view `public, primary_key = id`. Otherwise an update reaches the client as an insert followed by a delete.
   - Canonical names are what migrate. Keep `CASE_CONVERSION_POLICY = CaseConversionPolicy::None` in `lib.rs`; switching it to the 2.x default (`SnakeCase`) would rename every enum variant (`Circle` → `circle`) and break migration of existing data. `accessor =` renames are allowed only if the canonical name is preserved (`name = "..."`).
 - **Name tables and reducers specific to one ruleset with its prefix** (`wg_unit`, `chess_move`), because names share one global namespace.
 - **Don't keep state in WASM statics.** Everything durable is a table row.
