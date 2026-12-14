@@ -2,18 +2,18 @@
 //! deleting needs the owner's approval, which only matters under Assisted or Strict enforcement.
 
 pub mod drag;
+pub mod project;
 pub mod reducers;
 pub mod seed;
 pub mod shapes;
 pub mod tables;
 
-use spacetimedb::{ConnectionId, ReducerContext, Table};
+use spacetimedb::{ConnectionId, ReducerContext};
 
 use crate::engine::ruleset::Ruleset;
 use crate::engine::tables::{Game, Player};
 use crate::engine::types::*;
 use reducers::{apply_delete, DeleteArgs, DELETE_ACTION};
-use tables::*;
 
 pub struct NoneRuleset;
 
@@ -36,25 +36,25 @@ impl Ruleset for NoneRuleset {
         EnforcementMode::Off
     }
 
-    /// The border walls only.
+    /// The border walls, then the scene (`rebuild_scene`).
     fn setup(&self, ctx: &ReducerContext, game: &Game) -> Result<(), String> {
         for t in shapes::border_terrain_lines(game.id) {
-            ctx.db.terrain().insert(t);
+            project::insert_terrain(ctx, t)?;
         }
-        Ok(())
+        self.rebuild_scene(ctx, game)
+    }
+
+    fn rebuild_scene(&self, ctx: &ReducerContext, game: &Game) -> Result<(), String> {
+        project::rebuild(ctx, game)
     }
 
     fn on_release(&self, ctx: &ReducerContext, game: &Game, conn: ConnectionId) {
         drag::release_connection(ctx, game.id, conn);
     }
 
-    fn hover(&self, ctx: &ReducerContext, game: &Game, x: f32, y: f32) -> Option<u64> {
-        shapes::hover_unit_at(ctx, game.id, x, y)
-    }
-
-    fn on_pointer(&self, ctx: &ReducerContext, game: &Game, p: &Player, ev: &PointerEvent) -> Result<(), String> {
+    fn on_pointer(&self, ctx: &ReducerContext, game: &Game, p: &Player, ev: &PointerEvent, hit: Option<SceneRef>) -> Result<(), String> {
         let connection_id = ctx.connection_id().ok_or_else(|| "This reducer needs a client connection".to_string())?;
-        drag::on_pointer(ctx, connection_id, p.identity, game.id, ev.kind, ev.x, ev.y)
+        drag::on_pointer(ctx, connection_id, p.identity, game.id, ev.kind, ev.x, ev.y, hit)
     }
 
     fn on_invoke(&self, ctx: &ReducerContext, game: &Game, _p: &Player, pr: &Proposal) -> Result<(), String> {

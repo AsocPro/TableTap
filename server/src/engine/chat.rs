@@ -16,6 +16,7 @@ pub fn log_action(ctx: &ReducerContext, game_id: u64, action_type: &str, descrip
         description,
         game_state: None,
         actor: Some(ctx.sender()),
+        snapshot_id: 0,
     });
 }
 

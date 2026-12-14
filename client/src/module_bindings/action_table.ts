@@ -24,4 +24,5 @@ export default __t.row({
     return __t.option(GameState).name("game_state");
   },
   actor: __t.option(__t.identity()),
+  snapshotId: __t.u64().name("snapshot_id"),
 });

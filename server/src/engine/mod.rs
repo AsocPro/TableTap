@@ -1,4 +1,4 @@
-//! The generic engine: games, players, presence, input, chat, rulesets and enforcement.
+//! The generic engine: games, players, presence, input, chat, rulesets, enforcement and the scene.
 //!
 //! Only `ruleset.rs` (dispatch) and `tables.rs` (`action.game_state`) may name None-ruleset
 //! items (docs/STEP3_ENGINE_CONTRACT.md).
@@ -10,12 +10,15 @@ pub mod geometry;
 pub mod input;
 pub mod lobby;
 pub mod ruleset;
+pub mod scene;
 pub mod tables;
 pub mod types;
 
-/// The board is fixed at 600×400 for now (step 4 moves the size onto `games`).
-pub const BOARD_WIDTH: u32 = 600;
-pub const BOARD_HEIGHT: u32 = 400;
+/// Board size and background a new game gets (`games.board_w`/`board_h`/`background`, step 4).
+/// Engine code reads the size from the `games` row; no UI changes it yet.
+pub const DEFAULT_BOARD_W: f32 = 600.0;
+pub const DEFAULT_BOARD_H: f32 = 400.0;
+pub const DEFAULT_BACKGROUND: &str = "#f0f0f0";
 
 /// Longest chat message accepted, in characters. Bounds the growth of `action`.
 pub const MAX_CHAT_CHARS: usize = 500;

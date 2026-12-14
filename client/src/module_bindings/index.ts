@@ -61,13 +61,14 @@ import SetEnforcementReducer from "./set_enforcement_reducer";
 import ActionRow from "./action_table";
 import CursorRow from "./cursor_table";
 import GamesRow from "./games_table";
-import OverlayRow from "./overlay_table";
+import LayerRow from "./layer_table";
+import MyUiShapeRow from "./my_ui_shape_table";
 import OverrideRequestRow from "./override_request_table";
 import PlayerRow from "./player_table";
 import RulesetInfoRow from "./ruleset_info_table";
-import TerrainRow from "./terrain_table";
-import UnderlayRow from "./underlay_table";
-import UnitRow from "./unit_table";
+import SceneShapeRow from "./scene_shape_table";
+import SnapshotRow from "./snapshot_table";
+import SnapshotShapeRow from "./snapshot_shape_table";
 
 /** Type-only namespace exports for generated type groups. */
 
@@ -112,20 +113,20 @@ const tablesSchema = __schema({
       { name: 'games_id_key', constraint: 'unique', columns: ['id'] },
     ],
   }, GamesRow),
-  overlay: __table({
-    name: 'overlay',
+  layer: __table({
+    name: 'layer',
     indexes: [
-      { accessor: 'game_id', name: 'overlay_game_id_idx_btree', algorithm: 'btree', columns: [
+      { accessor: 'game_id', name: 'layer_game_id_idx_btree', algorithm: 'btree', columns: [
         'gameId',
       ] },
-      { accessor: 'id', name: 'overlay_id_idx_btree', algorithm: 'btree', columns: [
+      { accessor: 'id', name: 'layer_id_idx_btree', algorithm: 'btree', columns: [
         'id',
       ] },
     ],
     constraints: [
-      { name: 'overlay_id_key', constraint: 'unique', columns: ['id'] },
+      { name: 'layer_id_key', constraint: 'unique', columns: ['id'] },
     ],
-  }, OverlayRow),
+  }, LayerRow),
   overrideRequest: __table({
     name: 'override_request',
     indexes: [
@@ -171,48 +172,62 @@ const tablesSchema = __schema({
       { name: 'ruleset_info_key_key', constraint: 'unique', columns: ['key'] },
     ],
   }, RulesetInfoRow),
-  terrain: __table({
-    name: 'terrain',
+  sceneShape: __table({
+    name: 'scene_shape',
     indexes: [
-      { accessor: 'game_id', name: 'terrain_game_id_idx_btree', algorithm: 'btree', columns: [
+      { accessor: 'game_id', name: 'scene_shape_game_id_idx_btree', algorithm: 'btree', columns: [
         'gameId',
       ] },
-      { accessor: 'id', name: 'terrain_id_idx_btree', algorithm: 'btree', columns: [
+      { accessor: 'id', name: 'scene_shape_id_idx_btree', algorithm: 'btree', columns: [
+        'id',
+      ] },
+      { accessor: 'layer_entity', name: 'scene_shape_layer_id_entity_idx_btree', algorithm: 'btree', columns: [
+        'layerId',
+        'entity',
+      ] },
+    ],
+    constraints: [
+      { name: 'scene_shape_id_key', constraint: 'unique', columns: ['id'] },
+    ],
+  }, SceneShapeRow),
+  snapshot: __table({
+    name: 'snapshot',
+    indexes: [
+      { accessor: 'game_id', name: 'snapshot_game_id_idx_btree', algorithm: 'btree', columns: [
+        'gameId',
+      ] },
+      { accessor: 'id', name: 'snapshot_id_idx_btree', algorithm: 'btree', columns: [
         'id',
       ] },
     ],
     constraints: [
-      { name: 'terrain_id_key', constraint: 'unique', columns: ['id'] },
+      { name: 'snapshot_id_key', constraint: 'unique', columns: ['id'] },
     ],
-  }, TerrainRow),
-  underlay: __table({
-    name: 'underlay',
+  }, SnapshotRow),
+  snapshotShape: __table({
+    name: 'snapshot_shape',
     indexes: [
-      { accessor: 'game_id', name: 'underlay_game_id_idx_btree', algorithm: 'btree', columns: [
+      { accessor: 'game_id', name: 'snapshot_shape_game_id_idx_btree', algorithm: 'btree', columns: [
         'gameId',
       ] },
-      { accessor: 'id', name: 'underlay_id_idx_btree', algorithm: 'btree', columns: [
+      { accessor: 'id', name: 'snapshot_shape_id_idx_btree', algorithm: 'btree', columns: [
         'id',
+      ] },
+      { accessor: 'snapshot_id', name: 'snapshot_shape_snapshot_id_idx_btree', algorithm: 'btree', columns: [
+        'snapshotId',
       ] },
     ],
     constraints: [
-      { name: 'underlay_id_key', constraint: 'unique', columns: ['id'] },
+      { name: 'snapshot_shape_id_key', constraint: 'unique', columns: ['id'] },
     ],
-  }, UnderlayRow),
-  unit: __table({
-    name: 'unit',
+  }, SnapshotShapeRow),
+  myUiShape: __table({
+    name: 'my_ui_shape',
     indexes: [
-      { accessor: 'game_id', name: 'unit_game_id_idx_btree', algorithm: 'btree', columns: [
-        'gameId',
-      ] },
-      { accessor: 'id', name: 'unit_id_idx_btree', algorithm: 'btree', columns: [
-        'id',
-      ] },
     ],
     constraints: [
-      { name: 'unit_id_key', constraint: 'unique', columns: ['id'] },
     ],
-  }, UnitRow),
+  }, MyUiShapeRow),
 });
 
 /** The schema information for all reducers in this module. This is defined the same way as the reducers would have been defined in the server, except the body of the reducer is omitted in code generation. */
@@ -249,6 +264,12 @@ type __SchemaWithTableAccessorAliases = Omit<typeof tablesSchema.schemaType, "ta
     readonly "override_request": Omit<typeof tablesSchema.schemaType.tables["overrideRequest"], "accessorName"> & { readonly accessorName: "override_request" };
     /** @deprecated Use `rulesetInfo` instead. This alias will be removed in the next major version. */
     readonly "ruleset_info": Omit<typeof tablesSchema.schemaType.tables["rulesetInfo"], "accessorName"> & { readonly accessorName: "ruleset_info" };
+    /** @deprecated Use `sceneShape` instead. This alias will be removed in the next major version. */
+    readonly "scene_shape": Omit<typeof tablesSchema.schemaType.tables["sceneShape"], "accessorName"> & { readonly accessorName: "scene_shape" };
+    /** @deprecated Use `snapshotShape` instead. This alias will be removed in the next major version. */
+    readonly "snapshot_shape": Omit<typeof tablesSchema.schemaType.tables["snapshotShape"], "accessorName"> & { readonly accessorName: "snapshot_shape" };
+    /** @deprecated Use `myUiShape` instead. This alias will be removed in the next major version. */
+    readonly "my_ui_shape": Omit<typeof tablesSchema.schemaType.tables["myUiShape"], "accessorName"> & { readonly accessorName: "my_ui_shape" };
   };
 };
 
@@ -269,6 +290,9 @@ const REMOTE_MODULE = {
 const tableAccessorAliases = {
   "override_request": "overrideRequest",
   "ruleset_info": "rulesetInfo",
+  "scene_shape": "sceneShape",
+  "snapshot_shape": "snapshotShape",
+  "my_ui_shape": "myUiShape",
 } as const;
 
 function __withTableAccessorAliases<T extends object>(target: T, freeze = false): T {
@@ -295,6 +319,12 @@ export type Tables = __TablesBase & {
   readonly "override_request": __TablesBase["overrideRequest"];
   /** @deprecated Use `rulesetInfo` instead. This alias will be removed in the next major version. */
   readonly "ruleset_info": __TablesBase["rulesetInfo"];
+  /** @deprecated Use `sceneShape` instead. This alias will be removed in the next major version. */
+  readonly "scene_shape": __TablesBase["sceneShape"];
+  /** @deprecated Use `snapshotShape` instead. This alias will be removed in the next major version. */
+  readonly "snapshot_shape": __TablesBase["snapshotShape"];
+  /** @deprecated Use `myUiShape` instead. This alias will be removed in the next major version. */
+  readonly "my_ui_shape": __TablesBase["myUiShape"];
 };
 
 /** The tables available in this remote SpacetimeDB module. Each table reference doubles as a query builder. */
