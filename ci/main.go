@@ -25,9 +25,15 @@ import (
 	"fmt"
 )
 
-// SPACETIME_VERSION is the SpacetimeDB release downloaded into the containers.
-// Keep in sync with the spacetimedb crate in server/Cargo.toml.
-const spacetimeVersion = "v1.12.0"
+// spacetimeVersion is the SpacetimeDB release (CLI + standalone server)
+// downloaded into the containers. Keep in sync with the exact pins of the
+// `spacetimedb` crate in server/Cargo.toml and the `spacetimedb` npm package in
+// client/package.json.
+const spacetimeVersion = "v2.18.0"
+
+// rustImage is the toolchain used to build the module. spacetimedb 2.18
+// requires rustc >= 1.97 (its rust-version).
+const rustImage = "rust:1.100.1-bookworm"
 
 // Ports the dev service listens on inside the container.
 const (
@@ -59,8 +65,7 @@ func withSpacetime(ctr *dagger.Container) *dagger.Container {
 // builds are fast; anything you need afterwards must be copied out of it.
 func rustBase(src *dagger.Directory) *dagger.Container {
 	return dag.Container().
-		// spacetimedb v1.12+ (resolved from ^1.0.0) requires rustc >= 1.90
-		From("rust:latest").
+		From(rustImage).
 		WithMountedCache("/usr/local/cargo/registry", dag.CacheVolume("tabletap-cargo-registry")).
 		WithMountedCache("/usr/local/cargo/git", dag.CacheVolume("tabletap-cargo-git")).
 		WithMountedCache("/target", dag.CacheVolume("tabletap-cargo-target")).
@@ -68,6 +73,21 @@ func rustBase(src *dagger.Directory) *dagger.Container {
 		WithMountedDirectory("/src", src.Directory("server")).
 		WithWorkdir("/src").
 		WithExec([]string{"rustup", "target", "add", "wasm32-unknown-unknown"})
+}
+
+// spacetimeBase is a slim Debian image with the SpacetimeDB CLI and standalone
+// server installed (used to publish, serve and generate bindings).
+func spacetimeBase() *dagger.Container {
+	return withSpacetime(
+		dag.Container().
+			From("debian:bookworm-slim").
+			WithExec([]string{"apt-get", "update", "-qq"}).
+			WithExec([]string{
+				"apt-get", "install", "-y", "--no-install-recommends",
+				"ca-certificates", "curl", "openssl", "python3",
+			}).
+			WithExec([]string{"apt-get", "clean"}),
+	)
 }
 
 // clientBase has the client sources with dependencies installed. Dependencies
@@ -101,7 +121,7 @@ func (m *TabletapCi) BuildServer(
 ) *dagger.File {
 	return rustBase(src).
 		WithExec([]string{"sh", "-c",
-			"cargo build --target wasm32-unknown-unknown --release && " +
+			"cargo build --locked --target wasm32-unknown-unknown --release && " +
 				"mkdir -p /out && cp /target/wasm32-unknown-unknown/release/tabletap.wasm /out/tabletap.wasm"}).
 		File("/out/tabletap.wasm")
 }
@@ -162,22 +182,25 @@ func (m *TabletapCi) All(
 	return "server build, client build and type-check all passed", nil
 }
 
-// Bindings regenerates the TypeScript bindings from the server module. Export
-// the result over the checked-in bindings, then review with `git diff`:
+// Bindings regenerates the TypeScript bindings from the compiled server module
+// (the same WASM that `build-server` produces). Export the result over the
+// checked-in bindings, then review with `git diff`:
 //
-//	dagger -m ci call bindings export --path client/src/module_bindings
+//	dagger -m ci call bindings export --path client/src/module_bindings --wipe
 func (m *TabletapCi) Bindings(
 	// Repository root.
 	// +defaultPath="/"
 	// +ignore=["**/node_modules", "**/target", "**/dist", ".git"]
 	src *dagger.Directory,
 ) *dagger.Directory {
-	return withSpacetime(rustBase(src)).
+	return spacetimeBase().
+		WithFile("/module.wasm", m.BuildServer(src)).
 		WithExec([]string{
 			"spacetimedb-cli", "generate",
 			"--lang", "typescript",
 			"--out-dir", "/out",
-			"--project-path", "/src",
+			"--bin-path", "/module.wasm",
+			"--yes",
 		}).
 		Directory("/out")
 }
@@ -260,16 +283,7 @@ printf '\n  SpacetimeDB  ws://localhost:%[1]d\n  Client UI    http://localhost:%
 wait $STDB_PID
 `, dbPort, clientPort, storage, publishData)
 
-	ctr := withSpacetime(
-		dag.Container().
-			From("debian:bookworm-slim").
-			WithExec([]string{"apt-get", "update", "-qq"}).
-			WithExec([]string{
-				"apt-get", "install", "-y", "--no-install-recommends",
-				"ca-certificates", "curl", "openssl", "python3",
-			}).
-			WithExec([]string{"apt-get", "clean"}),
-	)
+	ctr := spacetimeBase()
 
 	if persist {
 		ctr = ctr.WithMountedCache("/data", dag.CacheVolume("tabletap-stdb-data"))
