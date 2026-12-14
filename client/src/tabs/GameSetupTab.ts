@@ -10,6 +10,8 @@ export class GameSetupTab {
     private deleteOneMode: boolean = false;
     private canvas: HTMLCanvasElement;
     private game_id: bigint;
+    private deleteOneButton!: HTMLButtonElement;
+    private deleteMultipleButton!: HTMLButtonElement;
 
     constructor(container: HTMLDivElement, dbConnection: DbConnection, canvas: HTMLCanvasElement, game_id: bigint) {
         this.container = container;
@@ -17,6 +19,7 @@ export class GameSetupTab {
         this.canvas = canvas;
         this.game_id = game_id;
         this.createContent();
+        this.setupDeleteListeners();
     }
 
     private createContent() {
@@ -37,12 +40,12 @@ export class GameSetupTab {
         const whatToAddLabel = document.createElement('label');
         whatToAddLabel.textContent = 'Add type:';
         const whatToAddSelect = document.createElement('select');
-        whatToAddSelect.innerHTML = `
-            <option value="unit">Unit</option>
-            <option value="terrain">Terrain</option>
-            <option value="underlay">Underlay</option>
-            <option value="overlay">Overlay</option>
-        `;
+        whatToAddSelect.append(
+            new Option('Unit', 'unit'),
+            new Option('Terrain', 'terrain'),
+            new Option('Underlay', 'underlay'),
+            new Option('Overlay', 'overlay'),
+        );
         form.appendChild(whatToAddLabel);
         form.appendChild(whatToAddSelect);
 
@@ -50,12 +53,12 @@ export class GameSetupTab {
         const shapeTypeLabel = document.createElement('label');
         shapeTypeLabel.textContent = 'Shape Type:';
         const shapeTypeSelect = document.createElement('select');
-        shapeTypeSelect.innerHTML = `
-            <option value="Circle">Circle</option>
-            <option value="Rectangle">Rectangle</option>
-            <option value="Line">Line</option>
-            <option value="Polygon">Polygon</option>
-        `;
+        shapeTypeSelect.append(
+            new Option('Circle', 'Circle'),
+            new Option('Rectangle', 'Rectangle'),
+            new Option('Line', 'Line'),
+            new Option('Polygon', 'Polygon'),
+        );
         form.appendChild(shapeTypeLabel);
         form.appendChild(shapeTypeSelect);
 
@@ -68,7 +71,7 @@ export class GameSetupTab {
 
         // Helper to clear and generate fields
         function generateFields() {
-            dynamicFields.innerHTML = '';
+            dynamicFields.replaceChildren();
             const shapeType = shapeTypeSelect.value;
             const whatToAdd = whatToAddSelect.value;
             // Position fields
@@ -286,108 +289,81 @@ export class GameSetupTab {
         clearButton.style.borderRadius = '5px';
         clearButton.style.cursor = 'pointer';
         
+        this.deleteOneButton = deleteOneButton;
+        this.deleteMultipleButton = deleteMultipleButton;
+
         // Add event listeners
         deleteOneButton.addEventListener('click', () => {
-            if (this.deleteOneMode) {
-                // If already in delete one mode, turn it off
-                this.deleteOneMode = false;
-                this.deleteMode = false;
-                deleteOneButton.style.backgroundColor = '#ccc';
-                deleteMultipleButton.style.backgroundColor = '#ccc';
-                this.canvas.style.cursor = 'default';
-                this.removeDeleteListener();
-            } else {
-                // Turn on delete one mode
-                this.deleteOneMode = true;
-                this.deleteMode = false;
-                deleteOneButton.style.backgroundColor = '#ff6b6b';
-                deleteMultipleButton.style.backgroundColor = '#ccc';
-                this.canvas.style.cursor = 'crosshair';
-                this.setupDeleteListener();
-            }
+            this.setDeleteMode(this.deleteOneMode ? 'off' : 'one');
         });
-        
+
         deleteMultipleButton.addEventListener('click', () => {
-            if (this.deleteMode) {
-                // If already in delete multiple mode, turn it off
-                this.deleteMode = false;
-                this.deleteOneMode = false;
-                deleteMultipleButton.style.backgroundColor = '#ccc';
-                deleteOneButton.style.backgroundColor = '#ccc';
-                this.canvas.style.cursor = 'default';
-                this.removeDeleteListener();
-            } else {
-                // Turn on delete multiple mode
-                this.deleteMode = true;
-                this.deleteOneMode = false;
-                deleteMultipleButton.style.backgroundColor = '#ff6b6b';
-                deleteOneButton.style.backgroundColor = '#ccc';
-                this.canvas.style.cursor = 'crosshair';
-                this.setupDeleteListener();
-            }
+            this.setDeleteMode(this.deleteMode ? 'off' : 'multiple');
         });
-        
+
         clearButton.addEventListener('click', () => {
             if (confirm('Are you sure you want to delete all objects? This action cannot be undone.')) {
                 this.dbConnection.reducers.deleteAll({ gameId: this.game_id }).catch(logReducerError);
-                // Reset delete modes
-                this.deleteMode = false;
-                this.deleteOneMode = false;
-                deleteOneButton.style.backgroundColor = '#ccc';
-                deleteMultipleButton.style.backgroundColor = '#ccc';
-                this.canvas.style.cursor = 'default';
-                this.removeDeleteListener();
+                this.setDeleteMode('off');
             }
         });
-        
+
         buttonContainer.appendChild(deleteOneButton);
         buttonContainer.appendChild(deleteMultipleButton);
         buttonContainer.appendChild(clearButton);
         this.container.appendChild(buttonContainer);
     }
 
-    private deleteListener = (e: MouseEvent | TouchEvent) => {
-        if (!this.deleteMode && !this.deleteOneMode) return;
-        
-        // Two-finger gestures are pan/zoom, not deletes
-        if ('touches' in e && e.touches.length > 1) return;
+    // TODO: delete mode is client-only tool state. It should become server-side per-player
+    // tool state (docs/RULESETS.md), with the plain pointer events deciding what happens.
+    private setDeleteMode(mode: 'off' | 'one' | 'multiple') {
+        this.deleteOneMode = mode === 'one';
+        this.deleteMode = mode === 'multiple';
+        this.deleteOneButton.style.backgroundColor = this.deleteOneMode ? '#ff6b6b' : '#ccc';
+        this.deleteMultipleButton.style.backgroundColor = this.deleteMode ? '#ff6b6b' : '#ccc';
+        this.canvas.style.cursor = mode === 'off' ? 'default' : 'crosshair';
+    }
 
-        let clientX: number;
-        let clientY: number;
-        if ('touches' in e && e.touches.length > 0) {
-            clientX = e.touches[0]!.clientX;
-            clientY = e.touches[0]!.clientY;
-        } else if (e instanceof MouseEvent) {
-            clientX = e.clientX;
-            clientY = e.clientY;
-        } else {
-            return;
-        }
-        const { x, y } = boardPoint(this.canvas, clientX, clientY);
+    private get inDeleteMode() {
+        return this.deleteMode || this.deleteOneMode;
+    }
+
+    // Capture-phase listeners on the board (the canvas's parent) run before input.ts's
+    // listeners on the canvas. In delete mode a primary-button mousedown / single-finger
+    // touchstart on the board is swallowed so it never starts a drag on the server.
+    // Mouse moves and mouseups still reach the server (they are on document, not swallowed).
+    private setupDeleteListeners() {
+        const board = this.canvas.parentElement ?? this.canvas;
+        board.addEventListener('mousedown', (e) => {
+            if (!this.inDeleteMode || e.button !== 0 || e.target !== this.canvas) return;
+            e.stopImmediatePropagation();
+            e.preventDefault(); // like a normal board press: no text selection (click still fires)
+        }, { capture: true });
+        board.addEventListener('touchstart', (e) => {
+            if (!this.inDeleteMode || e.target !== this.canvas) return;
+            // Two-finger gestures are pan/zoom (BoardView), not deletes
+            if (e.touches.length > 1) return;
+            e.stopImmediatePropagation();
+            e.preventDefault(); // no synthetic mouse events / click afterwards
+            const touch = e.touches[0];
+            if (touch) this.deleteAt(touch.clientX, touch.clientY);
+        }, { capture: true, passive: false });
+        this.canvas.addEventListener('click', (e) => {
+            if (!this.inDeleteMode || e.button !== 0) return;
+            this.deleteAt(e.clientX, e.clientY);
+        });
+    }
+
+    private deleteAt(clientX: number, clientY: number) {
+        const point = boardPoint(this.canvas, clientX, clientY);
+        // The reducer takes whole board units (u32)
+        const x = Math.max(0, Math.round(point.x));
+        const y = Math.max(0, Math.round(point.y));
 
         // Send coordinates to server for deletion
         this.dbConnection.reducers.deleteAtCoordinates({ gameId: this.game_id, x, y }).catch(logReducerError);
-        
-        // If in delete one mode, turn it off after one deletion
-        if (this.deleteOneMode) {
-            this.deleteOneMode = false;
-            this.canvas.style.cursor = 'default';
-            this.removeDeleteListener();
-            // Reset the delete one button color
-            const deleteOneButton = this.container.querySelector('button:nth-child(1)') as HTMLButtonElement;
-            if (deleteOneButton) {
-                deleteOneButton.style.backgroundColor = '#ccc';
-            }
-        }
-    };
-    
-    private setupDeleteListener() {
-        this.canvas.addEventListener('click', this.deleteListener);
-        this.canvas.addEventListener('touchstart', this.deleteListener, { passive: false });
+
+        // Delete One turns itself off after one deletion
+        if (this.deleteOneMode) this.setDeleteMode('off');
     }
-    
-    private removeDeleteListener() {
-        this.canvas.removeEventListener('click', this.deleteListener);
-        this.canvas.removeEventListener('touchstart', this.deleteListener);
-    }
-} 
+}
