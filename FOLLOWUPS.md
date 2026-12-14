@@ -88,6 +88,7 @@ Nothing here blocks new feature work.
 
 ### 13. Drags can jump through thin walls
 - The None drag checks only the destination of each move (`rulesets/none/drag.rs`, as in step 2), so a fast drag whose next sample lands past a thin wall moves the unit through it (seen in the step 3 client test: a 20-unit-wide wall, 2-unit steps, the unit ended on the far side once the pointer was ~30 units past it). A swept test (or limiting each move to the last free position along the segment) would fix it. Server-side; unchanged behaviour.
+
 ## Server follow-ups from `step4-server`
 
 ### 14. Scene write volume and hit tests

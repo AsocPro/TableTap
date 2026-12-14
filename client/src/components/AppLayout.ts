@@ -4,14 +4,21 @@ export interface PanelTab {
     content: HTMLElement;
 }
 
+interface TabParts {
+    button: HTMLButtonElement;
+    pane: HTMLDivElement;
+}
+
 // Full-screen layout: the board fills the main area, and every auxiliary section lives in its own tab.
 // Desktop: tabs in a side panel on the right.
 // Mobile: tabs in a bottom bar; tapping a tab opens its section as a sheet above the bar,
 // and tapping the active tab again closes it. CSS decides which layout applies.
+// The tab list can change at any time with setTabs() (server-described panels come and go).
 export class AppLayout {
     readonly element: HTMLDivElement;
-    private tabButtons = new Map<string, HTMLButtonElement>();
-    private panes = new Map<string, HTMLElement>();
+    private tabBar: HTMLDivElement;
+    private tabContent: HTMLDivElement;
+    private tabs = new Map<string, TabParts>();
     private activeId: string | null = null;
 
     constructor(board: HTMLElement, tabs: PanelTab[]) {
@@ -21,41 +28,78 @@ export class AppLayout {
         const panel = document.createElement('div');
         panel.className = 'panel';
 
-        const tabBar = document.createElement('div');
-        tabBar.className = 'tab-bar';
-        tabBar.setAttribute('role', 'tablist');
+        this.tabBar = document.createElement('div');
+        this.tabBar.className = 'tab-bar';
+        this.tabBar.setAttribute('role', 'tablist');
 
-        const tabContent = document.createElement('div');
-        tabContent.className = 'tab-content';
+        this.tabContent = document.createElement('div');
+        this.tabContent.className = 'tab-content';
 
-        for (const tab of tabs) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'tab-button';
-            button.textContent = tab.label;
-            button.setAttribute('role', 'tab');
-            button.addEventListener('click', () => this.onTabClick(tab.id));
-            tabBar.appendChild(button);
-            this.tabButtons.set(tab.id, button);
-
-            const pane = document.createElement('div');
-            pane.className = 'pane';
-            pane.setAttribute('role', 'tabpanel');
-            pane.hidden = true;
-            pane.appendChild(tab.content);
-            tabContent.appendChild(pane);
-            this.panes.set(tab.id, pane);
-        }
-
-        panel.appendChild(tabBar);
-        panel.appendChild(tabContent);
+        panel.appendChild(this.tabBar);
+        panel.appendChild(this.tabContent);
 
         this.element.appendChild(board);
         this.element.appendChild(panel);
 
-        if (tabs.length > 0) {
-            this.activate(tabs[0]!.id);
+        this.setTabs(tabs);
+    }
+
+    // Replace the tab list, in the given order. Tabs whose id stays keep their button and pane
+    // (content that is still the same element is not re-attached, so focus and typed input
+    // survive). The active tab stays active if its id is still present; otherwise the first tab
+    // becomes active and the mobile sheet closes.
+    setTabs(tabs: readonly PanelTab[]) {
+        const next = new Map<string, TabParts>();
+        for (const tab of tabs) {
+            if (next.has(tab.id)) continue; // duplicate id: the first one wins
+            const parts = this.tabs.get(tab.id) ?? this.createTab(tab.id);
+            parts.button.textContent = tab.label;
+            if (parts.pane.firstChild !== tab.content || parts.pane.childNodes.length !== 1) {
+                parts.pane.replaceChildren(tab.content);
+            }
+            next.set(tab.id, parts);
         }
+        for (const [id, parts] of this.tabs) {
+            if (!next.has(id)) {
+                parts.button.remove();
+                parts.pane.remove();
+            }
+        }
+        this.tabs = next;
+
+        // Put buttons and panes in order, moving only the ones that are out of place
+        let button: Element | null = this.tabBar.firstElementChild;
+        let pane: Element | null = this.tabContent.firstElementChild;
+        for (const parts of next.values()) {
+            if (parts.button === button) button = button.nextElementSibling;
+            else this.tabBar.insertBefore(parts.button, button);
+            if (parts.pane === pane) pane = pane.nextElementSibling;
+            else this.tabContent.insertBefore(parts.pane, pane);
+        }
+
+        if (this.activeId !== null && next.has(this.activeId)) {
+            this.activate(this.activeId);
+        } else {
+            this.element.classList.remove('sheet-open');
+            const first = next.keys().next();
+            this.activate(first.done ? null : first.value);
+        }
+    }
+
+    private createTab(id: string): TabParts {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'tab-button';
+        button.setAttribute('role', 'tab');
+        button.dataset.tabId = id;
+        button.addEventListener('click', () => this.onTabClick(id));
+
+        const pane = document.createElement('div');
+        pane.className = 'pane';
+        pane.setAttribute('role', 'tabpanel');
+        pane.dataset.tabId = id;
+        pane.hidden = true;
+        return { button, pane };
     }
 
     private onTabClick(id: string) {
@@ -68,15 +112,13 @@ export class AppLayout {
         this.element.classList.add('sheet-open');
     }
 
-    private activate(id: string) {
+    private activate(id: string | null) {
         this.activeId = id;
-        for (const [tabId, button] of this.tabButtons) {
+        for (const [tabId, { button, pane }] of this.tabs) {
             const selected = tabId === id;
             button.setAttribute('aria-selected', String(selected));
             button.classList.toggle('active', selected);
-        }
-        for (const [tabId, pane] of this.panes) {
-            pane.hidden = tabId !== id;
+            pane.hidden = !selected;
         }
     }
 }

@@ -346,10 +346,14 @@ body {
     display: flex;
     border-top: 1px solid #ddd;
     background: #fff;
+    /* server-described panels can add tabs: scroll sideways instead of squeezing labels */
+    overflow-x: auto;
+    scrollbar-width: none;
 }
 
 .tab-button {
-    flex: 1;
+    flex: 1 0 auto;
+    white-space: nowrap;
     padding: 12px 4px;
     border: none;
     background: none;
@@ -465,4 +469,138 @@ body {
 .zoom-controls button:nth-child(2) {
     min-width: 64px;
     font-size: 14px;
+}
+
+/* ---------- Server-described widgets (components/WidgetPanel.ts) ---------- */
+
+.widget-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.widget {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.widget[hidden],
+.widget-field[hidden],
+.widget-help[hidden],
+.widget-error[hidden],
+.widget-form[hidden],
+.widget-form-title[hidden] {
+    display: none;
+}
+
+.widget-text,
+.widget-help {
+    margin: 0;
+    color: #555;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.widget-error {
+    margin: 0;
+    color: #c0392b;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.widget-button {
+    align-self: flex-start;
+    padding: 8px 16px;
+    border: 1px solid #ccc;
+    border-radius: 5px;
+    background: #eee;
+    color: #222;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.widget-button.widget-style-primary {
+    border-color: #2a7fba;
+    background: #3498db;
+    color: #fff;
+}
+
+.widget-button.widget-style-danger {
+    border-color: #e03030;
+    background: #ff4444;
+    color: #fff;
+}
+
+.widget-button[aria-pressed="true"] {
+    border-color: #e05555;
+    background: #ff6b6b;
+    color: #fff;
+    box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.2);
+}
+
+.widget-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.widget-form-title {
+    font-weight: 600;
+    font-size: 14px;
+}
+
+.widget-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    background: #fff;
+    border: 1px solid #eee;
+    border-radius: 4px;
+}
+
+.widget-form-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.widget-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+}
+
+.widget-field label {
+    flex: none;
+    width: 96px;
+    overflow-wrap: anywhere;
+}
+
+.widget-field-checkbox label {
+    width: auto;
+}
+
+.widget-field input[type="number"],
+.widget-field input[type="text"],
+.widget-field select {
+    flex: 1;
+    min-width: 0;
+    padding: 4px;
+    font-size: 16px; /* 16px stops iOS zooming the page on focus */
+}
+
+.widget-field input[type="color"] {
+    width: 48px;
+    height: 28px;
+    padding: 2px;
+}
+
+.widget-field [aria-invalid="true"] {
+    outline: 2px solid #c0392b;
+}
+
+.widget-disabled {
+    color: #999;
 }
