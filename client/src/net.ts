@@ -6,35 +6,13 @@ import { DbConnection } from './module_bindings';
 import type { Identity, ConnectionId } from 'spacetimedb';
 import { logReducerError } from './reducerErrors';
 
-// PHASE A: the generated bindings for the new tables/reducers do not exist yet, so the rows
-// are described here from the contract and the connection is accessed untyped. Phase B
-// replaces these with the generated types.
-export interface GameRow {
-    id: bigint;
-    name: string;
-    description: string;
-    owner: Identity;
-}
+import type { EventContext } from './module_bindings';
+import type { Game, Player, Cursor } from './module_bindings/types';
+import { PointerKind as PointerKindEnum } from './module_bindings/types';
 
-export interface PlayerRow {
-    id: bigint;
-    gameId: bigint;
-    identity: Identity;
-    name: string;
-    color: string;
-    online: boolean;
-}
-
-export interface CursorRow {
-    connectionId: ConnectionId;
-    gameId: bigint;
-    identity: Identity;
-    x: number;
-    y: number;
-    pressed: boolean;
-    hoverUnit: bigint | undefined;
-}
-
+export type GameRow = Game;
+export type PlayerRow = Player;
+export type CursorRow = Cursor;
 export type PointerKind = 'Down' | 'Move' | 'Up' | 'Cancel';
 
 export interface RowListener<T> {
@@ -43,22 +21,13 @@ export interface RowListener<T> {
     delete?: (row: T) => void;
 }
 
-type AnyTable = {
-    onInsert: (cb: (ctx: unknown, row: any) => void) => void;
-    onUpdate: (cb: (ctx: unknown, oldRow: any, newRow: any) => void) => void;
-    onDelete: (cb: (ctx: unknown, row: any) => void) => void;
-    iter: () => Iterable<any>;
-};
-
-function table(conn: DbConnection, name: 'games' | 'player' | 'cursor'): AnyTable {
-    return (conn.db as any)[name] as AnyTable;
+interface Table<T> {
+    onInsert: (cb: (ctx: EventContext, row: T) => void) => void;
+    onUpdate: (cb: (ctx: EventContext, oldRow: T, newRow: T) => void) => void;
+    onDelete: (cb: (ctx: EventContext, row: T) => void) => void;
 }
 
-function reducers(conn: DbConnection): any {
-    return conn.reducers as any;
-}
-
-function listen<T>(t: AnyTable, listener: RowListener<T>) {
+function listen<T>(t: Table<T>, listener: RowListener<T>) {
     if (listener.insert) { const cb = listener.insert; t.onInsert((_ctx, row) => cb(row)); }
     if (listener.update) { const cb = listener.update; t.onUpdate((_ctx, o, n) => cb(o, n)); }
     if (listener.delete) { const cb = listener.delete; t.onDelete((_ctx, row) => cb(row)); }
@@ -131,20 +100,20 @@ export function subscribeGames(conn: DbConnection, onApplied?: () => void) {
 }
 
 export function onGames(conn: DbConnection, listener: RowListener<GameRow>) {
-    listen(table(conn, 'games'), listener);
+    listen<GameRow>(conn.db.games, listener);
 }
 
 export function allGames(conn: DbConnection): GameRow[] {
-    return [...table(conn, 'games').iter()] as GameRow[];
+    return [...conn.db.games.iter()];
 }
 
 export function isOwner(conn: DbConnection, game: GameRow | undefined): boolean {
     const me = ownIdentity(conn);
-    return !!game && !!me && !!game.owner && game.owner.isEqual(me);
+    return !!game && !!me && game.owner.isEqual(me);
 }
 
 export function joinGame(conn: DbConnection, gameId: bigint, playerName: string, color: string): Promise<void> {
-    return reducers(conn).joinGame({ gameId, playerName, color });
+    return conn.reducers.joinGame({ gameId, playerName, color });
 }
 
 // create_game does not return the new id, so once the reducer has been applied the newest
@@ -152,7 +121,7 @@ export function joinGame(conn: DbConnection, gameId: bigint, playerName: string,
 export async function createGame(
     conn: DbConnection, name: string, description: string, playerName: string, color: string
 ): Promise<bigint> {
-    await reducers(conn).createGame({ name, description, playerName, color });
+    await conn.reducers.createGame({ name, description, playerName, color });
     const mine = allGames(conn).filter((g) => isOwner(conn, g));
     if (mine.length === 0) throw new Error('Game created, but it is not visible yet');
     return mine.reduce((a, b) => (b.id > a.id ? b : a)).id;
@@ -168,13 +137,13 @@ export function gameQueries(gameId: bigint): string[] {
 }
 
 export function onPlayers(conn: DbConnection, listener: RowListener<PlayerRow>) {
-    listen(table(conn, 'player'), listener);
+    listen<PlayerRow>(conn.db.player, listener);
 }
 
 export function onCursors(conn: DbConnection, listener: RowListener<CursorRow>) {
-    listen(table(conn, 'cursor'), listener);
+    listen<CursorRow>(conn.db.cursor, listener);
 }
 
 export function sendPointer(conn: DbConnection, gameId: bigint, kind: PointerKind, x: number, y: number) {
-    reducers(conn).pointer({ gameId, kind: { tag: kind }, x, y }).catch(logReducerError);
+    conn.reducers.pointer({ gameId, kind: PointerKindEnum[kind], x, y }).catch(logReducerError);
 }

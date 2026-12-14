@@ -39,21 +39,26 @@ import AddTerrainReducer from "./add_terrain_reducer";
 import AddUnderlayReducer from "./add_underlay_reducer";
 import AddUnitReducer from "./add_unit_reducer";
 import ChatMessageReducer from "./chat_message_reducer";
+import CreateGameReducer from "./create_game_reducer";
 import DeleteAllReducer from "./delete_all_reducer";
 import DeleteAtCoordinatesReducer from "./delete_at_coordinates_reducer";
 import DeleteOverlayReducer from "./delete_overlay_reducer";
 import DeleteTerrainReducer from "./delete_terrain_reducer";
 import DeleteUnderlayReducer from "./delete_underlay_reducer";
 import DeleteUnitReducer from "./delete_unit_reducer";
-import HandleMouseEventReducer from "./handle_mouse_event_reducer";
+import JoinGameReducer from "./join_game_reducer";
+import LeaveGameReducer from "./leave_game_reducer";
+import PointerReducer from "./pointer_reducer";
 import RollDiceReducer from "./roll_dice_reducer";
 
 // Import all procedure arg schemas
 
 // Import all table schema definitions
 import ActionRow from "./action_table";
+import CursorRow from "./cursor_table";
 import GamesRow from "./games_table";
 import OverlayRow from "./overlay_table";
+import PlayerRow from "./player_table";
 import TerrainRow from "./terrain_table";
 import UnderlayRow from "./underlay_table";
 import UnitRow from "./unit_table";
@@ -76,6 +81,20 @@ const tablesSchema = __schema({
       { name: 'action_id_key', constraint: 'unique', columns: ['id'] },
     ],
   }, ActionRow),
+  cursor: __table({
+    name: 'cursor',
+    indexes: [
+      { accessor: 'connection_id', name: 'cursor_connection_id_idx_btree', algorithm: 'btree', columns: [
+        'connectionId',
+      ] },
+      { accessor: 'game_id', name: 'cursor_game_id_idx_btree', algorithm: 'btree', columns: [
+        'gameId',
+      ] },
+    ],
+    constraints: [
+      { name: 'cursor_connection_id_key', constraint: 'unique', columns: ['connectionId'] },
+    ],
+  }, CursorRow),
   games: __table({
     name: 'games',
     indexes: [
@@ -101,6 +120,23 @@ const tablesSchema = __schema({
       { name: 'overlay_id_key', constraint: 'unique', columns: ['id'] },
     ],
   }, OverlayRow),
+  player: __table({
+    name: 'player',
+    indexes: [
+      { accessor: 'game_id', name: 'player_game_id_idx_btree', algorithm: 'btree', columns: [
+        'gameId',
+      ] },
+      { accessor: 'id', name: 'player_id_idx_btree', algorithm: 'btree', columns: [
+        'id',
+      ] },
+      { accessor: 'identity', name: 'player_identity_idx_btree', algorithm: 'btree', columns: [
+        'identity',
+      ] },
+    ],
+    constraints: [
+      { name: 'player_id_key', constraint: 'unique', columns: ['id'] },
+    ],
+  }, PlayerRow),
   terrain: __table({
     name: 'terrain',
     indexes: [
@@ -152,13 +188,16 @@ const reducersSchema = __reducers(
   __reducerSchema("add_underlay", AddUnderlayReducer),
   __reducerSchema("add_unit", AddUnitReducer),
   __reducerSchema("chat_message", ChatMessageReducer),
+  __reducerSchema("create_game", CreateGameReducer),
   __reducerSchema("delete_all", DeleteAllReducer),
   __reducerSchema("delete_at_coordinates", DeleteAtCoordinatesReducer),
   __reducerSchema("delete_overlay", DeleteOverlayReducer),
   __reducerSchema("delete_terrain", DeleteTerrainReducer),
   __reducerSchema("delete_underlay", DeleteUnderlayReducer),
   __reducerSchema("delete_unit", DeleteUnitReducer),
-  __reducerSchema("handle_mouse_event", HandleMouseEventReducer),
+  __reducerSchema("join_game", JoinGameReducer),
+  __reducerSchema("leave_game", LeaveGameReducer),
+  __reducerSchema("pointer", PointerReducer),
   __reducerSchema("roll_dice", RollDiceReducer),
 );
 

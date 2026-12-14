@@ -53,6 +53,18 @@ All return `Result<(), String>`.
   - `client_connected` sets `online = true` on all of the identity's player rows.
   - `client_disconnected` deletes the cursor row for that connection and releases its drag. If the identity has no other open connection, it sets `online = false` on that identity's player rows. The server needs a private `connection` table (connection_id → identity) to know this.
 
+## Server implementation notes
+
+These don't change the interface above; they pin down details the client may rely on.
+
+- `join_game` with an empty `color` keeps the caller's current color when they already joined, and otherwise picks the first palette color no other player in the game uses. Colors are stored lowercase.
+- `create_game` trims `name` (1-64 characters) and `description` (at most 500 characters).
+- Drag state is per **connection** (private `pointer_drag`, PK `connection_id`), like `cursor`. Two tabs of one identity drag independently, and `client_disconnected` releases exactly that connection's drag.
+- `pointer` Down on a unit another pointer holds returns `Err`, so that call's cursor update is rolled back too. The next Move writes the cursor again.
+- `hover_unit` is the topmost hit, taken as the highest unit id. Text units are never hovered; lines count within half their width + 3 board units.
+- Each HTTP request (`/call`, and `/sql` with a token) is its own short-lived connection, so it cannot hold a cursor or a drag between requests.
+- The seeded games 1 and 2 are owned by the module identity, so no client can `delete_all` them.
+
 ## Client behavior
 
 - **Subscriptions:**
