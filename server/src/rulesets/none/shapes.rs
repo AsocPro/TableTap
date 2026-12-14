@@ -1,10 +1,9 @@
-//! Shape helpers for the None ruleset: validation, border walls, collision shapes, hover.
+//! Shape helpers for the None ruleset: validation, border walls, collision shapes.
 
 use rapier2d::prelude::{Isometry, Point, Real, SharedShape};
-use spacetimedb::ReducerContext;
 
 use super::tables::*;
-use crate::engine::geometry::{point_in_polygon, polygon_shape, segment_dist_sq};
+use crate::engine::geometry::polygon_shape;
 
 /// The None board is 600×400: the border walls, shape validation and drag clamping use this
 /// size (games created by this ruleset always have `board_w`/`board_h` = 600/400).
@@ -15,8 +14,6 @@ pub const BOARD_HEIGHT: u32 = 400;
 const MAX_VERTICES: usize = 64;
 /// Most entries accepted in a shape's `size` vector.
 const MAX_SIZE_VALUES: usize = 4;
-/// How far from a line (beyond half its width) a pointer still hovers it, in board units.
-const LINE_HOVER_SLOP: f32 = 3.0;
 
 pub fn border_terrain_lines(game_id: u64) -> Vec<Terrain> {
     let corners = [
@@ -112,49 +109,4 @@ pub fn shape_with_iso(shape_type: &ShapeType, positions: &[Position], sizes: &[u
         ShapeType::Polygon => polygon_shape(positions.iter().map(to_point).collect()).map(|shape| (shape, Isometry::identity())),
         ShapeType::Text => None, // Text shapes don't have collisions
     }
-}
-
-/// Cheap geometric hit test used for hover (no rapier, runs on every pointer call).
-/// Matches the collision shapes: Circle/Rectangle centered on `position[0]`, Line within half
-/// its width plus `LINE_HOVER_SLOP`, Polygon by even-odd rule. Text is never hit.
-fn shape_contains_point(shape_type: &ShapeType, position: &[Position], size: &[u32], x: f32, y: f32) -> bool {
-    match shape_type {
-        ShapeType::Circle => match (position.first(), size.first()) {
-            (Some(c), Some(&d)) => {
-                let (dx, dy) = (x - c.x as f32, y - c.y as f32);
-                let r = d as f32 / 2.0;
-                dx * dx + dy * dy <= r * r
-            }
-            _ => false,
-        },
-        ShapeType::Rectangle => match (position.first(), size.get(0), size.get(1)) {
-            (Some(c), Some(&w), Some(&h)) => {
-                (x - c.x as f32).abs() <= w as f32 / 2.0 && (y - c.y as f32).abs() <= h as f32 / 2.0
-            }
-            _ => false,
-        },
-        ShapeType::Line => {
-            if position.len() < 2 {
-                return false;
-            }
-            let reach = size.first().map_or(0.0, |&w| w as f32 / 2.0) + LINE_HOVER_SLOP;
-            segment_dist_sq(Point::new(x, y), to_point(&position[0]), to_point(&position[1])) <= reach * reach
-        }
-        ShapeType::Polygon => {
-            position.len() >= 3 && point_in_polygon(Point::new(x, y), &position.iter().map(to_point).collect::<Vec<_>>())
-        }
-        ShapeType::Text => false,
-    }
-}
-
-/// The unit under the pointer for `cursor.hover_unit`: the topmost hit, taken as the highest id
-/// (newest row, drawn last).
-pub fn hover_unit_at(ctx: &ReducerContext, game_id: u64, x: f32, y: f32) -> Option<u64> {
-    ctx.db
-        .unit()
-        .game_id()
-        .filter(&game_id)
-        .filter(|u| shape_contains_point(&u.shape_type, &u.position, &u.size, x, y))
-        .map(|u| u.id)
-        .max()
 }

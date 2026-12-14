@@ -88,3 +88,12 @@ Nothing here blocks new feature work.
 
 ### 13. Drags can jump through thin walls
 - The None drag checks only the destination of each move (`rulesets/none/drag.rs`, as in step 2), so a fast drag whose next sample lands past a thin wall moves the unit through it (seen in the step 3 client test: a 20-unit-wide wall, 2-unit steps, the unit ended on the far side once the pointer was ~30 units past it). A swept test (or limiting each move to the last free position along the segment) would fix it. Server-side; unchanged behaviour.
+## Server follow-ups from `step4-server`
+
+### 14. Scene write volume and hit tests
+- Each accepted drag move writes 4 rows (unit, its `scene_shape`, the `ui_shape` box, `pointer_drag.updated_at`); a blocked move writes the box only when its color changes. `pointer` runs `hit_test` twice (before `on_pointer` for the grab, after it for `hover_shape`), each an indexed scan of the game's `scene_shape` rows with a bounding prefilter. Fine for the sandbox sizes; revisit if games get thousands of shapes.
+
+### 15. Upgrade path and stale references
+- A game migrated from step 3 has no `layer` rows until someone calls `join_game` (the client always does on entry). A game nobody joins shows nothing in a scene-only client.
+- `action.snapshot_id` of a roll whose snapshot was pruned (101st roll) points at a missing `snapshot`; the client treats it as not clickable (`ActionLog` greys the entry when the snapshot is gone). `action` rows themselves are still not pruned (#7).
+- The drag box is per identity (the view filters by sender), so two tabs of the same identity both see a box while one of them drags.
