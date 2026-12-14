@@ -10,9 +10,16 @@ import {
   type Infer as __Infer,
 } from "spacetimedb";
 
+import {
+  RulesetKind,
+} from "./types";
+
 export default {
   name: __t.string(),
   description: __t.string(),
   playerName: __t.string(),
   color: __t.string(),
+  get ruleset() {
+    return RulesetKind;
+  },
 };

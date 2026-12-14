@@ -38,6 +38,7 @@ import AddOverlayReducer from "./add_overlay_reducer";
 import AddTerrainReducer from "./add_terrain_reducer";
 import AddUnderlayReducer from "./add_underlay_reducer";
 import AddUnitReducer from "./add_unit_reducer";
+import CancelOverrideReducer from "./cancel_override_reducer";
 import ChatMessageReducer from "./chat_message_reducer";
 import CreateGameReducer from "./create_game_reducer";
 import DeleteAllReducer from "./delete_all_reducer";
@@ -49,7 +50,10 @@ import DeleteUnitReducer from "./delete_unit_reducer";
 import JoinGameReducer from "./join_game_reducer";
 import LeaveGameReducer from "./leave_game_reducer";
 import PointerReducer from "./pointer_reducer";
+import RequestOverrideReducer from "./request_override_reducer";
+import ResolveOverrideReducer from "./resolve_override_reducer";
 import RollDiceReducer from "./roll_dice_reducer";
+import SetEnforcementReducer from "./set_enforcement_reducer";
 
 // Import all procedure arg schemas
 
@@ -58,7 +62,9 @@ import ActionRow from "./action_table";
 import CursorRow from "./cursor_table";
 import GamesRow from "./games_table";
 import OverlayRow from "./overlay_table";
+import OverrideRequestRow from "./override_request_table";
 import PlayerRow from "./player_table";
+import RulesetInfoRow from "./ruleset_info_table";
 import TerrainRow from "./terrain_table";
 import UnderlayRow from "./underlay_table";
 import UnitRow from "./unit_table";
@@ -120,6 +126,23 @@ const tablesSchema = __schema({
       { name: 'overlay_id_key', constraint: 'unique', columns: ['id'] },
     ],
   }, OverlayRow),
+  overrideRequest: __table({
+    name: 'override_request',
+    indexes: [
+      { accessor: 'game_id', name: 'override_request_game_id_idx_btree', algorithm: 'btree', columns: [
+        'gameId',
+      ] },
+      { accessor: 'id', name: 'override_request_id_idx_btree', algorithm: 'btree', columns: [
+        'id',
+      ] },
+      { accessor: 'requester', name: 'override_request_requester_idx_btree', algorithm: 'btree', columns: [
+        'requester',
+      ] },
+    ],
+    constraints: [
+      { name: 'override_request_id_key', constraint: 'unique', columns: ['id'] },
+    ],
+  }, OverrideRequestRow),
   player: __table({
     name: 'player',
     indexes: [
@@ -137,6 +160,17 @@ const tablesSchema = __schema({
       { name: 'player_id_key', constraint: 'unique', columns: ['id'] },
     ],
   }, PlayerRow),
+  rulesetInfo: __table({
+    name: 'ruleset_info',
+    indexes: [
+      { accessor: 'key', name: 'ruleset_info_key_idx_btree', algorithm: 'btree', columns: [
+        'key',
+      ] },
+    ],
+    constraints: [
+      { name: 'ruleset_info_key_key', constraint: 'unique', columns: ['key'] },
+    ],
+  }, RulesetInfoRow),
   terrain: __table({
     name: 'terrain',
     indexes: [
@@ -187,6 +221,7 @@ const reducersSchema = __reducers(
   __reducerSchema("add_terrain", AddTerrainReducer),
   __reducerSchema("add_underlay", AddUnderlayReducer),
   __reducerSchema("add_unit", AddUnitReducer),
+  __reducerSchema("cancel_override", CancelOverrideReducer),
   __reducerSchema("chat_message", ChatMessageReducer),
   __reducerSchema("create_game", CreateGameReducer),
   __reducerSchema("delete_all", DeleteAllReducer),
@@ -198,29 +233,73 @@ const reducersSchema = __reducers(
   __reducerSchema("join_game", JoinGameReducer),
   __reducerSchema("leave_game", LeaveGameReducer),
   __reducerSchema("pointer", PointerReducer),
+  __reducerSchema("request_override", RequestOverrideReducer),
+  __reducerSchema("resolve_override", ResolveOverrideReducer),
   __reducerSchema("roll_dice", RollDiceReducer),
+  __reducerSchema("set_enforcement", SetEnforcementReducer),
 );
 
 /** The schema information for all procedures in this module. This is defined the same way as the procedures would have been defined in the server. */
 const proceduresSchema = __procedures(
 );
 
+type __SchemaWithTableAccessorAliases = Omit<typeof tablesSchema.schemaType, "tables"> & {
+  tables: typeof tablesSchema.schemaType.tables & {
+    /** @deprecated Use `overrideRequest` instead. This alias will be removed in the next major version. */
+    readonly "override_request": Omit<typeof tablesSchema.schemaType.tables["overrideRequest"], "accessorName"> & { readonly accessorName: "override_request" };
+    /** @deprecated Use `rulesetInfo` instead. This alias will be removed in the next major version. */
+    readonly "ruleset_info": Omit<typeof tablesSchema.schemaType.tables["rulesetInfo"], "accessorName"> & { readonly accessorName: "ruleset_info" };
+  };
+};
+
 /** The remote SpacetimeDB module schema, both runtime and type information. */
 const REMOTE_MODULE = {
   versionInfo: {
     cliVersion: "2.18.0" as const,
   },
-  tables: tablesSchema.schemaType.tables,
+  tables: tablesSchema.schemaType.tables as __SchemaWithTableAccessorAliases["tables"],
   reducers: reducersSchema.reducersType.reducers,
   ...proceduresSchema,
 } satisfies __RemoteModule<
-  typeof tablesSchema.schemaType,
+  __SchemaWithTableAccessorAliases,
   typeof reducersSchema.reducersType,
   typeof proceduresSchema
 >;
 
+const tableAccessorAliases = {
+  "override_request": "overrideRequest",
+  "ruleset_info": "rulesetInfo",
+} as const;
+
+function __withTableAccessorAliases<T extends object>(target: T, freeze = false): T {
+  const out = Object.create(Object.getPrototypeOf(target)) as T & Record<string, unknown>;
+  Object.defineProperties(out, Object.getOwnPropertyDescriptors(target));
+  for (const [deprecatedAccessor, targetAccessor] of Object.entries(tableAccessorAliases)) {
+    if (deprecatedAccessor in out) {
+      continue;
+    }
+    Object.defineProperty(out, deprecatedAccessor, {
+      enumerable: true,
+      configurable: false,
+      get: () => out[targetAccessor],
+    });
+  }
+  return freeze ? Object.freeze(out) : out;
+}
+
+export type DbView = __DbConnectionImpl<typeof REMOTE_MODULE>["db"];
+
+type __TablesBase = __QueryBuilder<typeof tablesSchema.schemaType>;
+export type Tables = __TablesBase & {
+  /** @deprecated Use `overrideRequest` instead. This alias will be removed in the next major version. */
+  readonly "override_request": __TablesBase["overrideRequest"];
+  /** @deprecated Use `rulesetInfo` instead. This alias will be removed in the next major version. */
+  readonly "ruleset_info": __TablesBase["rulesetInfo"];
+};
+
 /** The tables available in this remote SpacetimeDB module. Each table reference doubles as a query builder. */
-export const tables: __QueryBuilder<typeof tablesSchema.schemaType> = __makeQueryBuilder(tablesSchema.schemaType);
+const tablesBase: __TablesBase = __makeQueryBuilder(tablesSchema.schemaType);
+export const tables: Tables = __withTableAccessorAliases(tablesBase, true) as Tables;
 
 /** The reducers available in this remote SpacetimeDB module. */
 export const reducers = __convertToAccessorMap(reducersSchema.reducersType.reducers);
@@ -247,6 +326,11 @@ export class DbConnectionBuilder extends __DbConnectionBuilder<DbConnection> {}
 
 /** The typed database connection to manage connections to the remote SpacetimeDB instance. This class has type information specific to the generated module. */
 export class DbConnection extends __DbConnectionImpl<typeof REMOTE_MODULE> {
+  constructor(config: __DbConnectionConfig<typeof REMOTE_MODULE>) {
+    super(config);
+    this.db = __withTableAccessorAliases(this.db);
+  }
+
   /** Creates a new {@link DbConnectionBuilder} to configure and connect to the remote SpacetimeDB instance. */
   static builder = (): DbConnectionBuilder => {
     return new DbConnectionBuilder(REMOTE_MODULE, (config: __DbConnectionConfig<typeof REMOTE_MODULE>) => new DbConnection(config));

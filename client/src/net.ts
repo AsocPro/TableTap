@@ -7,7 +7,7 @@ import type { EventContext } from './module_bindings';
 import type { Identity, ConnectionId } from 'spacetimedb';
 import { logReducerError } from './reducerErrors';
 import type { Game, Player, Cursor } from './module_bindings/types';
-import { PointerKind as PointerKindEnum } from './module_bindings/types';
+import { PointerKind as PointerKindEnum, RulesetKind } from './module_bindings/types';
 
 export type GameRow = Game;
 export type PlayerRow = Player;
@@ -120,7 +120,8 @@ export function joinGame(conn: DbConnection, gameId: bigint, playerName: string,
 export async function createGame(
     conn: DbConnection, name: string, description: string, playerName: string, color: string
 ): Promise<bigint> {
-    await conn.reducers.createGame({ name, description, playerName, color });
+    // Step 3: the ruleset picker is the client agent's job; until then every game uses None.
+    await conn.reducers.createGame({ name, description, playerName, color, ruleset: RulesetKind.None });
     const mine = allGames(conn).filter((g) => isOwner(conn, g));
     if (mine.length === 0) throw new Error('Game created, but it is not visible yet');
     return mine.reduce((a, b) => (b.id > a.id ? b : a)).id;

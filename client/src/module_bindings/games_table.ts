@@ -9,6 +9,11 @@ import {
   type AlgebraicTypeType as __AlgebraicTypeType,
   type Infer as __Infer,
 } from "spacetimedb";
+import {
+  RulesetKind,
+  EnforcementMode,
+} from "./types";
+
 
 export default __t.row({
   id: __t.u64().primaryKey(),
@@ -16,4 +21,10 @@ export default __t.row({
   description: __t.string(),
   owner: __t.identity(),
   createdAt: __t.timestamp().name("created_at"),
+  get ruleset() {
+    return RulesetKind;
+  },
+  get enforcement() {
+    return EnforcementMode;
+  },
 });
