@@ -24,6 +24,7 @@ Nothing here blocks new feature work.
 ### 3. Border walls not visible in the terrain
 - **What:** In the live Playwright test game, the border-wall terrain was not visible on the board.
 - **Status:** Not investigated. It may be a bug in `Renderer`/`board.ts`, or the test game may simply have had no walls.
+- **Likely cause (found 2026-12-13, see `docs/ARCHITECTURE.md`):** `init` seeds game_ids 0 and 1, but the registered games get ids 1 and 2. So game 2 has no walls and no content.
 - **To check:** Start a normal game by hand. Look at the board edges at 100% and at high zoom. If walls are missing, compare with `tabletap-fable`, which draws them.
 
 ## Housekeeping

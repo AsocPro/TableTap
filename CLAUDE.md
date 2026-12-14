@@ -105,6 +105,12 @@ Clicking an entry in the action log calls `drawFromGameState(actionId)`, which r
 
 Every table row carries a `game_id: u64`. The client subscribes with per-game SQL filters (`SELECT * FROM unit WHERE game_id = N`), so multiple game instances can coexist in the same SpacetimeDB module without interfering.
 
+## Design docs (read before server/client changes)
+
+- `docs/BEST_PRACTICES.md`: rules for new work. The server is authoritative for everything, including cursors, hover, selection and drag. The client only renders subscribed rows and forwards raw input. Also: auth through `ctx.sender`, and the migration rules for 1.12.
+- `docs/ARCHITECTURE.md`: how the code works today, plus a list of known defects.
+- `docs/RULESETS.md`: the proposed engine + per-game ruleset design and its migration steps.
+
 ## Important conventions
 
 - `module_bindings/` is generated code — regenerate with `update_bindings.sh` after any server schema change, then selectively stage only the diffs you need.
