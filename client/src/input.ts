@@ -1,6 +1,7 @@
 import { DbConnection } from './module_bindings';
 import { boardPoint } from './board';
 import { logReducerError } from './reducerErrors';
+import { PointerKind } from './module_bindings/types';
 
 export function handleInput(
     game_id: bigint,
@@ -46,7 +47,7 @@ export function handleInput(
         lastX = point.x;
         lastY = point.y;
 
-        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mousedown", x: point.x, y: point.y }).catch(logReducerError);
+        dbConnection.reducers.pointer({ gameId: game_id, kind: PointerKind.Down, x: point.x, y: point.y }).catch(logReducerError);
     }
 
     function moveUnit(event: MouseEvent | TouchEvent) {
@@ -58,14 +59,14 @@ export function handleInput(
         lastX = point.x;
         lastY = point.y;
 
-        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mousemove", x: point.x, y: point.y }).catch(logReducerError);
+        dbConnection.reducers.pointer({ gameId: game_id, kind: PointerKind.Move, x: point.x, y: point.y }).catch(logReducerError);
     }
 
     function stopMove(event?: Event) {
         if (isHistoricalView()) return;
         if (event instanceof MouseEvent && event.button !== 0) return;
 
-        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mouseup", x: lastX, y: lastY }).catch(logReducerError);
+        dbConnection.reducers.pointer({ gameId: game_id, kind: PointerKind.Up, x: lastX, y: lastY }).catch(logReducerError);
     }
 
     // Mouse events

@@ -23,4 +23,5 @@ export default __t.row({
   get gameState() {
     return __t.option(GameState).name("game_state");
   },
+  actor: __t.option(__t.identity()),
 });
