@@ -9,6 +9,8 @@ use spacetimedb::SpacetimeType;
 #[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RulesetKind {
     None,
+    /// The engine test game (docs/rulesets/TESTBED.md).
+    Testbed,
 }
 
 /// How strictly the engine applies a ruleset's `judge` verdicts.

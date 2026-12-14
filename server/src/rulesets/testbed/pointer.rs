@@ -1,0 +1,188 @@
+//! `on_pointer` (docs/rulesets/TESTBED.md, "Pointer handling").
+//!
+//! - No tool: drag to move. Down on a unit starts a drag; Move previews the destination (the
+//!   unit stays put) coloured by `judge`; Up proposes `testbed.move` through the gate; Cancel
+//!   drops the drag.
+//! - Attack tool: Down on your own unit picks the attacker; Down on any other unit with an
+//!   attacker picked proposes `testbed.attack` through the gate; Down on the attacker again or on
+//!   empty board clears it; Move over a unit shows the LOS line coloured by `judge`.
+//!
+//! Idle moves (no drag, no attacker) do nothing here; the engine still updates the cursor.
+
+use spacetimedb::{ConnectionId, ReducerContext, Table};
+
+use super::actions::{attack_summary, move_summary, on_invoke};
+use super::judge::{self, centre, AttackArgs, MoveArgs, World};
+use super::project::{self, UNITS};
+use super::rules::{self, pt, Pt};
+use super::state::{release_attacker, release_drag, release_connection};
+use super::tables::*;
+use super::{ATTACK_ACTION, MOVE_ACTION, SCALE, TOOL_ATTACK};
+use crate::engine::enforce::gate;
+use crate::engine::log::log;
+use crate::engine::tables::{Game, Player};
+use crate::engine::types::{Gate, LogKind, PointerEvent, PointerKind, Proposal, SceneRef};
+
+/// A drop closer than this (board units) to the unit's centre is a click, not a move.
+const CLICK_SLOP: f32 = 0.5;
+
+fn hit_unit(ctx: &ReducerContext, game: &Game, hit: &Option<SceneRef>) -> Option<TestbedUnit> {
+    let h = hit.as_ref().filter(|h| h.layer_key == UNITS)?;
+    ctx.db.testbed_unit().id().find(h.entity).filter(|u| u.game_id == game.id)
+}
+
+pub fn on_pointer(ctx: &ReducerContext, game: &Game, p: &Player, ev: &PointerEvent, hit: Option<SceneRef>) -> Result<(), String> {
+    let conn = ctx.connection_id().ok_or_else(|| "This reducer needs a client connection".to_string())?;
+    if p.tool == TOOL_ATTACK {
+        attack_pointer(ctx, game, p, conn, ev, hit)
+    } else {
+        drag_pointer(ctx, game, p, conn, ev, hit)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drag to move
+// ---------------------------------------------------------------------------
+
+fn destination(game: &Game, d: &TestbedDrag, x: f32, y: f32) -> Pt {
+    rules::clamp_to_board(pt(x - d.grab_dx, y - d.grab_dy), game.board_w, game.board_h)
+}
+
+fn drag_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: ConnectionId, ev: &PointerEvent, hit: Option<SceneRef>) -> Result<(), String> {
+    let drag = ctx.db.testbed_drag().connection_id().find(conn).filter(|d| d.game_id == game.id);
+    match ev.kind {
+        PointerKind::Down => {
+            // A missed Up must not leave an earlier drag (or attacker) behind.
+            release_connection(ctx, game.id, conn);
+            let Some(u) = hit_unit(ctx, game, &hit) else { return Ok(()) };
+            if ctx.db.testbed_drag().unit_id().find(u.id).is_some() {
+                return Err(format!("{} is being moved by another player", u.name));
+            }
+            let d = ctx.db.testbed_drag().insert(TestbedDrag {
+                connection_id: conn,
+                game_id: game.id,
+                identity: p.identity,
+                unit_id: u.id,
+                grab_dx: ev.x - u.x,
+                grab_dy: ev.y - u.y,
+                to_x: u.x,
+                to_y: u.y,
+            });
+            preview(ctx, game, &d, &u)
+        }
+        PointerKind::Move => {
+            let Some(d) = drag else { return Ok(()) };
+            let Some(u) = ctx.db.testbed_unit().id().find(d.unit_id) else {
+                release_drag(ctx, &d);
+                return Ok(());
+            };
+            let to = destination(game, &d, ev.x, ev.y);
+            if to.x == d.to_x && to.y == d.to_y {
+                return Ok(());
+            }
+            let d = ctx.db.testbed_drag().connection_id().update(TestbedDrag { to_x: to.x, to_y: to.y, ..d });
+            preview(ctx, game, &d, &u)
+        }
+        PointerKind::Up => {
+            let Some(d) = drag else { return Ok(()) };
+            release_drag(ctx, &d);
+            let Some(u) = ctx.db.testbed_unit().id().find(d.unit_id) else { return Ok(()) };
+            let to = destination(game, &d, ev.x, ev.y);
+            if rules::distance(centre(&u), to) <= CLICK_SLOP {
+                return Ok(()); // a click
+            }
+            let w = World::load(ctx, game);
+            let args = MoveArgs { unit: u.id, from_x: u.x, from_y: u.y, to_x: to.x, to_y: to.y };
+            let proposal = Proposal {
+                action_id: MOVE_ACTION.to_string(),
+                args_json: serde_json::to_string(&args).map_err(|e| e.to_string())?,
+                summary: move_summary(&u.name, judge::move_inches(&u, to), w.settings.move_in),
+            };
+            commit(ctx, game, p, proposal)
+        }
+        PointerKind::Cancel => {
+            if let Some(d) = drag {
+                release_drag(ctx, &d);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn preview(ctx: &ReducerContext, game: &Game, d: &TestbedDrag, u: &TestbedUnit) -> Result<(), String> {
+    let w = World::load(ctx, game);
+    let to = pt(d.to_x, d.to_y);
+    let v = judge::judge_move(&w, d.identity, u, to);
+    project::show_drag_preview(ctx, d.identity, &w, u, to, &v)
+}
+
+/// Gate, then `on_invoke` on Proceed. A failing `on_invoke` is logged instead of returned, so the
+/// released drag stays released (an `Err` would roll the whole pointer call back).
+fn commit(ctx: &ReducerContext, game: &Game, p: &Player, proposal: Proposal) -> Result<(), String> {
+    match gate(ctx, game, p, proposal.clone())? {
+        Gate::Stopped => Ok(()),
+        Gate::Proceed => {
+            if let Err(e) = on_invoke(ctx, game, p, &proposal) {
+                log(ctx, game.id, Some(p.identity), LogKind::Warning, format!("{}: {}", proposal.summary, e), None);
+            }
+            Ok(())
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Attack tool
+// ---------------------------------------------------------------------------
+
+fn attack_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: ConnectionId, ev: &PointerEvent, hit: Option<SceneRef>) -> Result<(), String> {
+    // A drag left over from before the tool was switched on.
+    if let Some(d) = ctx.db.testbed_drag().connection_id().find(conn) {
+        release_drag(ctx, &d);
+    }
+    let picked = ctx.db.testbed_attacker().connection_id().find(conn).filter(|a| a.game_id == game.id);
+    let attacker = picked.as_ref().and_then(|a| ctx.db.testbed_unit().id().find(a.unit_id));
+    let target = hit_unit(ctx, game, &hit);
+    match ev.kind {
+        PointerKind::Down => match (picked, attacker, target) {
+            (Some(a), Some(au), Some(t)) if t.id != au.id => {
+                release_attacker(ctx, &a);
+                let inches = rules::to_inches(rules::distance(centre(&au), centre(&t)), SCALE);
+                let args = AttackArgs { attacker: au.id, target: t.id };
+                let proposal = Proposal {
+                    action_id: ATTACK_ACTION.to_string(),
+                    args_json: serde_json::to_string(&args).map_err(|e| e.to_string())?,
+                    summary: attack_summary(&au.name, &t.name, inches),
+                };
+                commit(ctx, game, p, proposal)
+            }
+            (picked, _, Some(t)) if t.owner == p.identity && picked.as_ref().map_or(true, |a| a.unit_id != t.id) => {
+                if let Some(a) = picked {
+                    release_attacker(ctx, &a);
+                }
+                ctx.db.testbed_attacker().insert(TestbedAttacker { connection_id: conn, game_id: game.id, identity: p.identity, unit_id: t.id });
+                project::show_attack_preview(ctx, p.identity, &t, None)
+            }
+            (Some(a), _, _) => {
+                release_attacker(ctx, &a); // empty board, the attacker itself, or a stale attacker
+                Ok(())
+            }
+            _ => Ok(()),
+        },
+        PointerKind::Move => match (picked, attacker) {
+            (Some(_), Some(au)) => match target.filter(|t| t.id != au.id) {
+                Some(t) => {
+                    let w = World::load(ctx, game);
+                    let v = judge::judge_attack(&w, p.identity, &au, &t);
+                    project::show_attack_preview(ctx, p.identity, &au, Some((&t, &v)))
+                }
+                None => project::show_attack_preview(ctx, p.identity, &au, None),
+            },
+            (Some(a), None) => {
+                release_attacker(ctx, &a);
+                Ok(())
+            }
+            _ => Ok(()),
+        },
+        PointerKind::Up | PointerKind::Cancel => Ok(()),
+    }
+}

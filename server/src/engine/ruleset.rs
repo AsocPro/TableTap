@@ -1,6 +1,7 @@
 //! The `Ruleset` trait, dispatch by `RulesetKind`, and the `ruleset_info` rows.
 //!
-//! This file and `tables.rs` are the only engine files allowed to name None-ruleset items.
+//! This file and `tables.rs` are the only engine files allowed to name None-ruleset items, and
+//! this file (the dispatch) the only one allowed to name other rulesets.
 
 use spacetimedb::{ConnectionId, ReducerContext, Table};
 
@@ -49,11 +50,12 @@ pub trait Ruleset: Sync {
     }
 }
 
-pub const ALL_RULESETS: &[RulesetKind] = &[RulesetKind::None];
+pub const ALL_RULESETS: &[RulesetKind] = &[RulesetKind::None, RulesetKind::Testbed];
 
 pub fn ruleset(kind: RulesetKind) -> &'static dyn Ruleset {
     match kind {
         RulesetKind::None => &crate::rulesets::none::NONE,
+        RulesetKind::Testbed => &crate::rulesets::testbed::TESTBED,
     }
 }
 
