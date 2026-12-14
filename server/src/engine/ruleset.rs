@@ -38,6 +38,11 @@ pub trait Ruleset: Sync {
     fn judge(&self, _ctx: &ReducerContext, _game: &Game, _p: &Player, _pr: &Proposal) -> Verdict {
         Verdict::Allow
     }
+    /// The human summary of a proposal that `invoke` builds from a widget (shown in override
+    /// requests and logs). `None` = use the widget label.
+    fn summarize(&self, _ctx: &ReducerContext, _game: &Game, _p: &Player, _action_id: &str, _args_json: &str) -> Option<String> {
+        None
+    }
     /// No scheduler yet; nothing calls this.
     fn on_tick(&self, _ctx: &ReducerContext, _game: &Game) -> Result<(), String> {
         Ok(())
