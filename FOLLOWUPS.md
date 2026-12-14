@@ -110,3 +110,9 @@ Nothing here blocks new feature work.
 - `Owner` widgets need the owner to also have a `player` row to show up in `my_widget` (seeded games 1 and 2 are owned by the module identity, so nobody sees their Clear All).
 - `my_widget` is recomputed for a subscriber whenever its `player` row changes (e.g. `online`, `tool`, renames); cheap at the current sizes (6 widgets).
 - `log()` scans the game's `log_entry` rows on every write to enforce the 500 cap (bounded at 501 rows).
+
+## Client follow-ups from `step4-client`
+
+### 16. Snapshots and layer ids
+- `snapshot_shape` rows point at `layer` ids. History draws a snapshot's shapes on the live layer canvas with the same id, so a snapshot taken before a `rebuild_scene` that recreated the layers (new ids) would draw nothing. Today `rebuild_scene` runs only in `setup` and on a game with no layers, so no snapshot can be affected; if a later step rebuilds live games, snapshot by layer `key` (or keep layer ids stable).
+- Step-3 dice rows (`game_state` set, `snapshot_id = 0`) are no longer clickable: the client reads only snapshots.
