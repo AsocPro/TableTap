@@ -66,16 +66,6 @@ export const Position = __t.object("Position", {
 });
 export type Position = __Infer<typeof Position>;
 
-export const SelectedUnit = __t.object("SelectedUnit", {
-  id: __t.u64(),
-  gameId: __t.u64(),
-  startX: __t.u32(),
-  startY: __t.u32(),
-  offsetX: __t.u32(),
-  offsetY: __t.u32(),
-});
-export type SelectedUnit = __Infer<typeof SelectedUnit>;
-
 // The tagged union or sum type for the algebraic type `ShapeType`.
 export const ShapeType = __t.enum("ShapeType", {
   Circle: __t.unit(),
@@ -128,4 +118,14 @@ export const Unit = __t.object("Unit", {
   },
 });
 export type Unit = __Infer<typeof Unit>;
+
+export const UnitDrag = __t.object("UnitDrag", {
+  player: __t.identity(),
+  unitId: __t.u64(),
+  gameId: __t.u64(),
+  grabOffsetX: __t.f32(),
+  grabOffsetY: __t.f32(),
+  updatedAt: __t.timestamp(),
+});
+export type UnitDrag = __Infer<typeof UnitDrag>;
 

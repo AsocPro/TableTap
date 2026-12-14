@@ -8,12 +8,12 @@ export function handleInput(
     canvas: HTMLCanvasElement,
     isHistoricalView: () => boolean
 ) {
-    // Positions are tracked in whole board units. The server takes integer offsets (u32), and
-    // the SDK truncates fractions, so sending raw float deltas would lose sub-unit movement.
-    // At high zoom one screen pixel is well under one board unit, which would make slow drags
-    // barely move the unit. Sending the difference of rounded positions never loses movement.
+    // Only absolute board coordinates are sent; the server records where the unit was grabbed
+    // and computes every move itself (clamped to the board), so nothing here does delta math.
     // Mouse moves are sent to the server even when nothing is being dragged, so that things
     // like live cursors and highlights can be driven server-side later.
+    // The last pointer position is kept only so that mouseup/touchend (which carry no
+    // coordinates on touch) can report where the pointer was released.
     let lastX = 0;
     let lastY = 0;
 
@@ -30,10 +30,6 @@ export function handleInput(
         return boardPoint(canvas, event.clientX, event.clientY);
     }
 
-    function toBoardUnits(point: { x: number; y: number }) {
-        return { x: Math.max(0, Math.round(point.x)), y: Math.max(0, Math.round(point.y)) };
-    }
-
     function startMove(event: MouseEvent | TouchEvent) {
         if (isHistoricalView()) return;
         // Only the primary button drags units; middle button is used for panning
@@ -45,40 +41,31 @@ export function handleInput(
         }
         event.preventDefault();
 
-        const raw = pointFrom(event);
-        if (!raw) return;
-        const point = toBoardUnits(raw);
+        const point = pointFrom(event);
+        if (!point) return;
         lastX = point.x;
         lastY = point.y;
 
-        // Send mousedown event to server
-        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mousedown", x: point.x, y: point.y, offsetX: 0, offsetY: 0 }).catch(logReducerError);
+        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mousedown", x: point.x, y: point.y }).catch(logReducerError);
     }
 
     function moveUnit(event: MouseEvent | TouchEvent) {
         if (isHistoricalView() || isMultiTouch(event)) return;
         event.preventDefault();
 
-        const raw = pointFrom(event);
-        if (!raw) return;
-        const point = toBoardUnits(raw);
-
-        // Calculate offset from last position (whole units, so nothing is truncated away)
-        const offsetX = point.x - lastX;
-        const offsetY = point.y - lastY;
+        const point = pointFrom(event);
+        if (!point) return;
         lastX = point.x;
         lastY = point.y;
 
-        // Send mousemove event to server
-        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mousemove", x: point.x, y: point.y, offsetX: offsetX, offsetY: offsetY }).catch(logReducerError);
+        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mousemove", x: point.x, y: point.y }).catch(logReducerError);
     }
 
     function stopMove(event?: Event) {
         if (isHistoricalView()) return;
         if (event instanceof MouseEvent && event.button !== 0) return;
 
-        // Send mouseup event to server
-        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mouseup", x: lastX, y: lastY, offsetX: 0, offsetY: 0 }).catch(logReducerError);
+        dbConnection.reducers.handleMouseEvent({ gameId: game_id, eventType: "mouseup", x: lastX, y: lastY }).catch(logReducerError);
     }
 
     // Mouse events

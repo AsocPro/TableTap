@@ -12,6 +12,6 @@ import {
 
 export default {
   gameId: __t.u64(),
-  x: __t.u32(),
-  y: __t.u32(),
+  x: __t.f32(),
+  y: __t.f32(),
 };

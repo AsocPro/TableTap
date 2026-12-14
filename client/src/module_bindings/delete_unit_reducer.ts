@@ -11,5 +11,6 @@ import {
 } from "spacetimedb";
 
 export default {
+  gameId: __t.u64(),
   unitId: __t.u64(),
 };

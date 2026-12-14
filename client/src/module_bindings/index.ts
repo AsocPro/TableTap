@@ -54,7 +54,6 @@ import RollDiceReducer from "./roll_dice_reducer";
 import ActionRow from "./action_table";
 import GamesRow from "./games_table";
 import OverlayRow from "./overlay_table";
-import SelectedUnitRow from "./selected_unit_table";
 import TerrainRow from "./terrain_table";
 import UnderlayRow from "./underlay_table";
 import UnitRow from "./unit_table";
@@ -102,20 +101,6 @@ const tablesSchema = __schema({
       { name: 'overlay_id_key', constraint: 'unique', columns: ['id'] },
     ],
   }, OverlayRow),
-  selectedUnit: __table({
-    name: 'selected_unit',
-    indexes: [
-      { accessor: 'game_id', name: 'selected_unit_game_id_idx_btree', algorithm: 'btree', columns: [
-        'gameId',
-      ] },
-      { accessor: 'id', name: 'selected_unit_id_idx_btree', algorithm: 'btree', columns: [
-        'id',
-      ] },
-    ],
-    constraints: [
-      { name: 'selected_unit_id_key', constraint: 'unique', columns: ['id'] },
-    ],
-  }, SelectedUnitRow),
   terrain: __table({
     name: 'terrain',
     indexes: [
@@ -181,58 +166,22 @@ const reducersSchema = __reducers(
 const proceduresSchema = __procedures(
 );
 
-type __SchemaWithTableAccessorAliases = Omit<typeof tablesSchema.schemaType, "tables"> & {
-  tables: typeof tablesSchema.schemaType.tables & {
-    /** @deprecated Use `selectedUnit` instead. This alias will be removed in the next major version. */
-    readonly "selected_unit": Omit<typeof tablesSchema.schemaType.tables["selectedUnit"], "accessorName"> & { readonly accessorName: "selected_unit" };
-  };
-};
-
 /** The remote SpacetimeDB module schema, both runtime and type information. */
 const REMOTE_MODULE = {
   versionInfo: {
     cliVersion: "2.18.0" as const,
   },
-  tables: tablesSchema.schemaType.tables as __SchemaWithTableAccessorAliases["tables"],
+  tables: tablesSchema.schemaType.tables,
   reducers: reducersSchema.reducersType.reducers,
   ...proceduresSchema,
 } satisfies __RemoteModule<
-  __SchemaWithTableAccessorAliases,
+  typeof tablesSchema.schemaType,
   typeof reducersSchema.reducersType,
   typeof proceduresSchema
 >;
 
-const tableAccessorAliases = {
-  "selected_unit": "selectedUnit",
-} as const;
-
-function __withTableAccessorAliases<T extends object>(target: T, freeze = false): T {
-  const out = Object.create(Object.getPrototypeOf(target)) as T & Record<string, unknown>;
-  Object.defineProperties(out, Object.getOwnPropertyDescriptors(target));
-  for (const [deprecatedAccessor, targetAccessor] of Object.entries(tableAccessorAliases)) {
-    if (deprecatedAccessor in out) {
-      continue;
-    }
-    Object.defineProperty(out, deprecatedAccessor, {
-      enumerable: true,
-      configurable: false,
-      get: () => out[targetAccessor],
-    });
-  }
-  return freeze ? Object.freeze(out) : out;
-}
-
-export type DbView = __DbConnectionImpl<typeof REMOTE_MODULE>["db"];
-
-type __TablesBase = __QueryBuilder<typeof tablesSchema.schemaType>;
-export type Tables = __TablesBase & {
-  /** @deprecated Use `selectedUnit` instead. This alias will be removed in the next major version. */
-  readonly "selected_unit": __TablesBase["selectedUnit"];
-};
-
 /** The tables available in this remote SpacetimeDB module. Each table reference doubles as a query builder. */
-const tablesBase: __TablesBase = __makeQueryBuilder(tablesSchema.schemaType);
-export const tables: Tables = __withTableAccessorAliases(tablesBase, true) as Tables;
+export const tables: __QueryBuilder<typeof tablesSchema.schemaType> = __makeQueryBuilder(tablesSchema.schemaType);
 
 /** The reducers available in this remote SpacetimeDB module. */
 export const reducers = __convertToAccessorMap(reducersSchema.reducersType.reducers);
@@ -259,11 +208,6 @@ export class DbConnectionBuilder extends __DbConnectionBuilder<DbConnection> {}
 
 /** The typed database connection to manage connections to the remote SpacetimeDB instance. This class has type information specific to the generated module. */
 export class DbConnection extends __DbConnectionImpl<typeof REMOTE_MODULE> {
-  constructor(config: __DbConnectionConfig<typeof REMOTE_MODULE>) {
-    super(config);
-    this.db = __withTableAccessorAliases(this.db);
-  }
-
   /** Creates a new {@link DbConnectionBuilder} to configure and connect to the remote SpacetimeDB instance. */
   static builder = (): DbConnectionBuilder => {
     return new DbConnectionBuilder(REMOTE_MODULE, (config: __DbConnectionConfig<typeof REMOTE_MODULE>) => new DbConnection(config));
