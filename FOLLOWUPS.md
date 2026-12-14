@@ -69,9 +69,10 @@ Nothing here blocks new feature work.
 - The engine's GC targets `min-free-space` = 47 GB (`dagger core engine local-cache min-free-space`). With ~14 GB free on `/`, it prunes almost everything after each run (the worker dir was 28 MB), so every `make` recompiles all crates (~4.5 min) and re-downloads rust-std. Not a pipeline bug: free disk space, or lower the engine's GC thresholds in its `engine.toml`, to get caching back.
 
 
-## Client reconnect after a schema publish
-- **What:** In SpacetimeDB 2.18, a publish that appends columns or removes a table disconnects every client. The spike confirmed `onDisconnect` fires without an error and the SDK does **not** reconnect.
-- **To do:** Have the client reconnect with backoff, resubscribe, and call `join_game` again. Do this together with step 4, or sooner.
+## Client reconnect after a schema publish — done on `step3-client`
+- **What:** In SpacetimeDB 2.18, a publish that appends columns or removes a table disconnects every client. The spike confirmed `onDisconnect` fires without an error and the SDK does **not** reconnect *by default*.
+- **Done:** the 2.18 SDK has an opt-in `withAutomaticReconnect()` (backoff, keeps the connection object and callbacks, replays subscriptions and diffs the cache). `net.connect` enables it (max delay 8 s); `main.ts` calls `join_game` again after each reconnect and shows a status line above the board while down. If the SDK gives up (protocol close codes 1002/1003/1007/1008, a rejected token, an identity change), `main.ts` builds a new connection with its own backoff, rejoins and rebuilds the `Game`. See ARCHITECTURE.md (Client, Reconnect).
+- **Remaining:** not tested against a real schema-changing publish (the test dropped B's WebSocket through a Playwright route, with an outage, and with a protocol close code; see the step 3 client report). Bindings older than the published schema are not handled: after a publish that changes a table the client uses, reload the page (a new client build).
 
 ## Client follow-ups from `step2-client`
 
@@ -79,6 +80,6 @@ Nothing here blocks new feature work.
 - The client sends idle pointer moves from anywhere on the page (the owner wants the server-side mouse stream kept), so a `cursor` row can sit far off the board (e.g. `x = 788, y = -51` after clicking in the side panel). Those cursors are simply not visible on other clients. The server could clamp cursor x/y, or mark the cursor as off-board, if it should be shown at the edge or hidden explicitly.
 
 ### 12. Player list and leaving
-- `leave_game` has no UI yet, so every identity that ever joined stays in the Players tab (offline). There is no "back to games" button either; reloading without `?game=` returns to the start screen.
+- ~~`leave_game` has no UI yet, so every identity that ever joined stays in the Players tab (offline). There is no "back to games" button either.~~ **Done (`step3-client`):** a Leave game button in the Players tab calls `leave_game`, clears `?game` and returns to the start screen. Players who close the tab without leaving still stay in the list (offline).
 - `create_game` returns no id, so the client takes the newest game owned by its identity after the reducer resolves (`net.createGame`). Two creates in flight from one identity could pick the wrong one.
 - The auth token is stored per server in localStorage, so tabs in the same browser share an identity (and player row) but have separate cursors. Clearing site data creates a new identity.

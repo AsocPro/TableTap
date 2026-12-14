@@ -91,16 +91,17 @@ All shapes share the same `ShapeType` enum (Circle, Rectangle, Line, Polygon, Te
 
 | File/Dir | Purpose |
 |---|---|
-| `main.ts` | Entry point — start screen (player name/color in localStorage, server address, games list with Join, Create game; `?server=` / `?game=`), iOS gesture blocking, hands the joined connection to `Game` |
-| `net.ts` | Adapter for docs/STEP2_PLAYERS_CONTRACT.md: connection + saved auth token, `games`/`player`/`cursor` rows, `create_game`/`join_game`/`pointer`. Only module touching those tables/reducers |
-| `game.ts` | `Game` class — manages four stacked canvas layers plus the cursor layer, per-game SpacetimeDB subscriptions, dirty-layer rendering loop; wires the tabs into `AppLayout` and the board into `BoardView`; owner-only Clear All |
+| `main.ts` | Entry point — start screen (player name/color in localStorage, server address, games list with ruleset label + enforcement and Join, Create game with a ruleset select; `?server=` / `?game=`), Leave game (back to the start screen, clears `?game`), reconnect handling (rejoin after the SDK reconnects; new connection + fresh `Game` if it gives up), iOS gesture blocking, hands the joined connection to `Game` |
+| `net.ts` | Adapter for docs/STEP2_PLAYERS_CONTRACT.md and docs/STEP3_ENGINE_CONTRACT.md: connection (SDK automatic reconnect) + saved auth token, `games`/`player`/`cursor`/`ruleset_info`/`override_request` rows, `create_game`/`join_game`/`leave_game`/`pointer`/`set_enforcement`/`request_override`/`resolve_override`/`cancel_override`. Only module touching those tables/reducers |
+| `game.ts` | `Game` class — manages four stacked canvas layers plus the cursor layer, per-game SpacetimeDB subscriptions, dirty-layer rendering loop; wires the tabs into `AppLayout` and the board into `BoardView`; owner-only Clear All; connection-status line and override banners above the board |
+| `components/OverrideBanner.ts` | Banners from `override_request` rows: own Draft (Request override with a note / Dismiss), own Pending (Cancel), others' Pending (Approve / Reject) |
 | `board.ts` | Board size constants and `boardPoint()` (client → board coordinates, zoom-proof) |
 | `components/BoardView.ts` | Scrollable, zoomable board viewport (buttons, ctrl+wheel, middle-drag, pinch); canvases re-render at zoom resolution |
 | `components/AppLayout.ts` | Full-screen layout: side panel on desktop, bottom tab bar + sheet on mobile |
 | `renderer.ts` | `Renderer` class — stateless shape drawing onto a `CanvasRenderingContext2D` |
 | `input.ts` | Pointer Events → `pointer` reducer (Down/Move/Up/Cancel); moves coalesced to one per frame, flushed before Down/Up, sent while idle; Cancel on pointercancel/blur/hidden |
 | `components/CursorLayer.ts` | Top canvas drawing other connections' `cursor` rows (arrow, name, hover ring), smoothed cosmetically |
-| `tabs/PlayersTab.ts` | Players list: swatch, name, online dot, owner badge |
+| `tabs/PlayersTab.ts` | "Ruleset: … · Rules: …" header (owner: enforcement select), Leave game button, players list: swatch, name, online dot, owner badge |
 | `tabs/GameSetupTab.ts` | Add/delete units, terrain, underlays, overlays |
 | `tabs/ActionsTab.ts` | Dice roll button |
 | `components/Chat.ts` | Chat UI (own tab) |
