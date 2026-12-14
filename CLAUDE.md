@@ -154,6 +154,8 @@ Every table row carries a `game_id: u64`. The client subscribes with per-game SQ
 - `docs/BEST_PRACTICES.md`: rules for new work. The server is authoritative for everything, including cursors, hover, selection and drag. The client only renders subscribed rows and forwards raw input. Also: auth through `ctx.sender()`, and the auto-migration rules for SpacetimeDB 2.x.
 - `docs/ARCHITECTURE.md`: how the code works today, plus a list of known defects.
 - `docs/RULESETS.md`: the proposed engine + per-game ruleset design and its migration steps.
+- `docs/RULESET_GUIDE.md`: how a ruleset is implemented (hooks, rules every ruleset follows, checklist, engine gaps). Read before writing or changing a ruleset, and update its status column.
+- `docs/rulesets/TESTBED.md`: the Testbed ruleset, a synthetic game that exercises every engine path. `docs/rulesets/OPR.md`: One Page Rules plan.
 
 ## Important conventions
 

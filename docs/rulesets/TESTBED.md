@@ -1,0 +1,159 @@
+# Testbed ruleset (spec)
+
+A small, made-up skirmish game that exercises every engine path a real ruleset uses. It is not a game to play for fun. It is the fixture for the engine and the worked example for `docs/RULESET_GUIDE.md`. Each rule exists because it exercises an engine path that One Page Rules (OPR) will also need.
+
+**Scope rule:** a feature belongs here only if it exercises an engine path not already covered. No factions, army lists, special rules or morale.
+
+## Identity
+
+| | |
+|---|---|
+| `RulesetKind` | `Testbed` (appended after `None`) |
+| key / label | `testbed` / `Testbed (engine test game)` |
+| description | `Two players, three units each. Move, rush and attack with alternating activations. Exercises every enforcement path.` |
+| default enforcement | `Strict` |
+| folder | `server/src/rulesets/testbed/` (layout as RULESET_GUIDE §1) |
+
+## Scale and board
+
+- The board is the engine default, 600×400 board units.
+- `SCALE = 10` board units per inch. Every length a player sees is in inches with one decimal place (`7.2"`).
+- Terrain, seeded by `setup`, all axis-aligned rectangles:
+
+| Name | Rect (x, y, w, h) | `blocks_movement` | `blocks_los` | Look |
+|---|---|---|---|---|
+| Wall | 290, 120, 20, 160 | true | true | dark grey `#555555` |
+| Ruin | 150, 60, 80, 60 | false | true | brown `#8b5a2b`, opacity 0.6 |
+| Ruin | 370, 280, 80, 60 | false | true | same |
+| Crates | 150, 280, 50, 40 | true | false | tan `#c2a26b` |
+| Crates | 400, 80, 50, 40 | true | false | same |
+
+These columns use the `core.*` property names (RULESET_GUIDE §3.12).
+
+## State (private tables, prefixed `testbed_`)
+
+- `testbed_settings`: PK `game_id`; `move_in: f32` (6), `range_in: f32` (24), `quality: u8` (4, a hit on a d6 roll ≥ quality), `attacks: u8` (2), `wounds: u8` (3).
+- `testbed_seat`: one row per seated player: `game_id`, `identity`, `seat: u8` (0 or 1). Index on `game_id`.
+- `testbed_unit`: `id` auto-inc (this is the scene `entity`), `game_id` (indexed), `owner: Identity`, `seat: u8`, `name` (`"A1".."A3"`, `"B1".."B3"`), `x`, `y` (centre, f32), `radius: f32` (12), `wounds_left: u8`, `activated: bool`, `rushed: bool`.
+- `testbed_terrain`: `id`, `game_id` (indexed), `name`, `x`, `y`, `w`, `h`, `blocks_movement`, `blocks_los`, `fill`, `opacity`.
+- `testbed_turn`: PK `game_id`; `round: u32` (starts at 1), `active_seat: u8`, `active_unit: Option<u64>` (the unit mid-activation).
+- `testbed_drag`: PK `connection_id`; `game_id`, `identity`, `unit_id` (unique), `grab_dx`, `grab_dy`, `to_x`, `to_y` (the previewed destination).
+- `testbed_attacker`: PK `connection_id`; `game_id`, `identity`, `unit_id`. This is the attacker chosen with the Attack tool.
+
+## Seating
+
+- **`on_join`:** if fewer than two seats are taken, the player gets the next seat and three units.
+  - Seat 0's units go at (60, 100), (60, 200) and (60, 300).
+  - Seat 1's units go at (540, 100), (540, 200) and (540, 300).
+  - Each unit is filled with its owner's `player.color` and labelled with its name.
+- **Later joiners are spectators.** They see everything and can't act. Every action they try is denied as "Not your unit".
+- **`on_leave`:** the seat and its units stay, so a player who rejoins keeps them. Ownership follows identity.
+- **With one player seated,** turns never pass to the empty seat, so one person can test alone.
+
+## Rules (each maps to an engine path)
+
+All rules live in `judge`, which is a pure function of the state and the proposal. Live previews call the same function (RULESET_GUIDE §3.4).
+
+| # | Rule | Verdict | Engine path | OPR need |
+|---|---|---|---|---|
+| R1 | Acting with a unit you don't own | Deny "Not your unit" | Deny → Draft → override approve/reject | Unit ownership |
+| R2 | Acting when it isn't your seat's turn | Deny "Not your turn" | Turn state in judge | Alternating activations |
+| R3 | Acting with an activated unit, or with a different unit while `active_unit` is set | Deny "A1 has already activated" / "Finish A2's activation first" | Activation state | Activations |
+| R4 | Move distance d (inches, straight line from the current centre): d ≤ `move_in` is fine; `move_in` < d ≤ 2×`move_in` | Allow / Warn "Rush: A1 can't attack this activation" | Warn path; Assisted logs it | Advance / Rush |
+| R5 | d > 2×`move_in` | Deny "Too far: 14.2\" (max 12\")" | Deny with numbers in the reason | Max move |
+| R6 | The straight path, swept by the unit's radius, crosses `blocks_movement` terrain, or the destination overlaps another unit or leaves the board | Deny "Path blocked by Wall" | Path check (fixes the "fast drag tunnels through walls" problem, because the whole segment is checked) | Terrain / base contact |
+| R7 | Attacking after rushing | Deny "A1 rushed this activation" | State set by an earlier action | Rush → no shooting |
+| R8 | Attack target farther than `range_in` (centre to centre) | Deny "Out of range: 26.0\" (max 24\")" | Measurement | Weapon range |
+| R9 | Line of sight (the segment between centres) crosses `blocks_los` terrain | Deny "No line of sight (Ruin)" | LOS check | LOS / cover |
+| R10 | Attacking your own unit | Deny "Can't attack your own unit" | | |
+| R11 | Spectators can see owner-only settings | not shown | `Audience::Owner` | Game setup |
+
+The R6 overlap and board checks are part of the rules, so Off mode skips them too. Under Off, a unit can be dropped anywhere on the board. Nothing is ever placed off the board: `on_invoke` always clamps to it.
+
+## Actions (`action_id` → args → effect)
+
+Every action goes through `gate`, then `on_invoke`. Every `on_invoke` arm re-validates replayed args (RULESET_GUIDE §3.6).
+
+| action_id | From | args_json | Summary text | Effect in `on_invoke` |
+|---|---|---|---|---|
+| `testbed.move` | Pointer Up after a drag | `{unit, from_x, from_y, to_x, to_y}` | `Move A1 7.2" (max 6")` | Err if the unit is gone or not at `from` (±0.5). Otherwise move it, set `active_unit` to it, and set `rushed` if d > `move_in`. Log `Action`. |
+| `testbed.attack` | Attack tool: click your attacker, then click a target | `{attacker, target}` | `A1 attacks B2 (18.3")` | Err if either unit is gone. Roll `attacks` d6 with `ctx.rng()`; each die ≥ `quality` is a hit and takes one wound. Log `Roll`: `A1 attacks B2: [5, 2] → 1 hit, B2 2/3`. A unit at 0 wounds is removed (log `Action`). Then end the activation and set the tool to `""`. |
+| `testbed.end` | Button "End activation" | `{}` | `End A1's activation` | Err if no `active_unit`. End the activation (below). |
+| `testbed.tool` | Toggle "Attack" | `{"tool": "attack"}` | | Toggle `player.tool` and clear this connection's `testbed_attacker`. Not judged; returns Allow. |
+| `testbed.settings` | Owner form | the five settings | `Settings: move 6", range 24", ...` | Write `testbed_settings`. Log `System`. Judge: Allow. |
+| `testbed.reset` | Owner button (confirm) | `{}` | `Reset the game` | Units back to their start positions with full wounds, round 1, seat 0 to act, drags and attackers cleared. Judge: Allow. |
+
+**Ending an activation:**
+1. Mark the active unit `activated`, clear `rushed`, and set `active_unit = None`.
+2. Pass the turn to the other seat if it has an unactivated unit. Otherwise the turn stays with this seat.
+3. If no unit is left unactivated, start a new round: increment `round`, clear every `activated`, set `active_seat = 0`, and log `System` "Round N".
+
+A move doesn't end the activation, so a unit can move and then attack. An attack, or the End activation button, ends it.
+
+## Pointer handling
+
+`p.tool == ""` (drag to move):
+- **Down on a unit** (`hit.layer_key == "units"`): create `testbed_drag` with the grab offset. Down on anything else does nothing. Ownership and turn are not checked at Down: the preview shows the verdict.
+- **Move with a drag:** set `to = pointer − grab`, clamped to the board. The unit itself does not move. Project, to the dragger only:
+  - a ghost circle at `to`;
+  - a ruler line from the unit to `to`, labelled with the distance in inches;
+  - range rings at `move_in` and 2×`move_in` around the unit's current centre;
+  - colours from `judge(testbed.move)`: green `#2ecc71` for Allow, amber `#f39c12` for Warn, red `#e74c3c` for Deny. The reason is drawn as text next to the ghost.
+- **Up with a drag:** delete the drag and its ui shapes. If `to` is within 0.5 board units of the unit's centre, nothing happens (a click). Otherwise build the `testbed.move` proposal and call `gate`. On `Proceed`, call `on_invoke`.
+- **Cancel:** delete the drag and its ui shapes. Nothing is proposed.
+
+`p.tool == "attack"`:
+- **Down on your own unit:** set `testbed_attacker` and highlight it with a ring.
+- **Down on any other unit with an attacker set:** propose `testbed.attack`, then gate, then invoke. Clear the attacker.
+- **Down on empty board:** clear the attacker.
+- **Move with an attacker over a unit (`hit`):** show an LOS line coloured by `judge(testbed.attack)`, labelled with the distance and the reason.
+
+## Scene projection (`project.rs`)
+
+| Layer key | z | Contents |
+|---|---|---|
+| `terrain` | 10 | Terrain rects, with a name label |
+| `units` | 30 | Per unit: a hittable circle (fill = owner colour; opacity 0.45 if `activated`), a text label `A1 3` (name and wounds left), and a white ring if it is the `active_unit` |
+| `ui` | 100 | `ui_shape` only: drag ghost, ruler, range rings, attacker ring, LOS line |
+
+## UI (`ui.rs`)
+
+- **Panel "Game"** (`Audience::All`):
+  - Text `Round 2 · Turn: <player name> (seat A)`;
+  - Text listing the rules in one line each;
+  - Toggle "Attack" (tool `attack`);
+  - Button "End activation" (Primary).
+- **Panel "Settings"** (`Audience::Owner`):
+  - Form with `move_in` 1–12, `range_in` 6–36, `quality` 2–6, `attacks` 1–6 and `wounds` 1–5, all integers;
+  - Button "Reset game" (Danger, with a confirm).
+- **Rebuilding:** the turn text changes after every activation. Rebuild the UI after any change to turn or settings. If rebuilding resets client state badly (form input lost, flicker), add an engine helper that updates one widget's text in place, and record it in RULESET_GUIDE §5.
+
+## Seeding
+
+`init` keeps seeding Game 1 and Game 2 as `None` games, and also seeds **Game 3** "Testbed" as `RulesetKind::Testbed`, owned by the module. Because the module owns it, nobody gets the owner-only panel there: that panel is tested in a game a player creates. Note this in FOLLOWUPS if it matters.
+
+## Acceptance (the build gate)
+
+Server checks, through the HTTP API with two identities (`/call` and `/sql` with tokens):
+1. `create_game(..., Testbed)` gives Strict enforcement, terrain, and no units until someone joins. The first join gets seat 0 and three units; the second gets seat 1 and three; the third gets no seat.
+2. **Every rule R1–R10 is hit in Strict mode,** producing a Draft override with the stated reason. One of them (R5) is requested, then approved by the other player, and the move applies. Another is rejected, and nothing changes.
+3. **Stale replay:** a proposal is approved after its unit has moved, and the approval returns or logs the "has moved" error. The state is unchanged.
+4. **Assisted:** R5 applies, and a Warning/Override `log_entry` is written. **Off:** R5 and R6 apply without judging.
+5. **Turn flow:** activations alternate, R2 fires on the wrong seat, a round rolls over when every unit has activated, and a solo seat-0 player can play their units in a row.
+6. **Attack:** a roll is logged with the dice, wounds drop, a unit at 0 is removed, and the activation ends.
+7. `rebuild_scene` and `rebuild_ui` are idempotent: calling them twice gives the same rows (ids may differ).
+8. Existing databases upgrade: publishing over a step-5 database with the appended enum variant succeeds, and None games are untouched.
+9. `make bindings` produces only the expected diff (the new enum variant). `make all` passes.
+
+Client checks, two browsers:
+- **No client source changes needed.** Any change made is generic and listed in RULESET_GUIDE §5.
+- Create a Testbed game and join it from a second browser, then exercise:
+  - the drag preview colours (green, amber, red) with the ruler text;
+  - the override banner flow;
+  - an attack, with the LOS line and the log;
+  - turn text updates;
+  - the owner settings form;
+  - reset.
+- No console errors.
+
+When the gate passes, update RULESET_GUIDE.md: set the status column entries Testbed verified, list the engine gaps in §5, and the shared-kit candidates in §6.
