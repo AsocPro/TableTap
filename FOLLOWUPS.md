@@ -72,7 +72,8 @@ Nothing here blocks new feature work.
 ## Client reconnect after a schema publish — done on `step3-client`
 - **What:** In SpacetimeDB 2.18, a publish that appends columns or removes a table disconnects every client. The spike confirmed `onDisconnect` fires without an error and the SDK does **not** reconnect *by default*.
 - **Done:** the 2.18 SDK has an opt-in `withAutomaticReconnect()` (backoff, keeps the connection object and callbacks, replays subscriptions and diffs the cache). `net.connect` enables it (max delay 8 s); `main.ts` calls `join_game` again after each reconnect and shows a status line above the board while down. If the SDK gives up (protocol close codes 1002/1003/1007/1008, a rejected token, an identity change), `main.ts` builds a new connection with its own backoff, rejoins and rebuilds the `Game`. See ARCHITECTURE.md (Client, Reconnect).
-- **Remaining:** not tested against a real schema-changing publish (the test dropped B's WebSocket through a Playwright route, with an outage, and with a protocol close code; see the step 3 client report). Bindings older than the published schema are not handled: after a publish that changes a table the client uses, reload the page (a new client build).
+- **Verified (2026-12-14, `make dev` + headless Chromium):** B's WebSocket was dropped through a Playwright `routeWebSocket` (close 1011) with new sockets refused for ~2.5 s while A moved, deleted and added units: B showed the status line, went offline, reconnected, called `join_game` again, came back online, and its units canvas was pixel-identical to A's; dragging worked afterwards. A close with 1008 (the SDK gives up) went through the fallback: new connection, rejoin, fresh board identical to A's.
+- **Remaining:** not tested against a real schema-changing publish or a server restart (the `make dev` service cannot republish in place). Bindings older than the published schema are not handled: after a publish that changes a table the client uses, reload the page (a new client build).
 
 ## Client follow-ups from `step2-client`
 
@@ -84,3 +85,6 @@ Nothing here blocks new feature work.
 - ~~`leave_game` has no UI yet, so every identity that ever joined stays in the Players tab (offline). There is no "back to games" button either.~~ **Done (`step3-client`):** a Leave game button in the Players tab calls `leave_game`, clears `?game` and returns to the start screen. Players who close the tab without leaving still stay in the list (offline).
 - `create_game` returns no id, so the client takes the newest game owned by its identity after the reducer resolves (`net.createGame`). Two creates in flight from one identity could pick the wrong one.
 - The auth token is stored per server in localStorage, so tabs in the same browser share an identity (and player row) but have separate cursors. Clearing site data creates a new identity.
+
+### 13. Drags can jump through thin walls
+- The None drag checks only the destination of each move (`rulesets/none/drag.rs`, as in step 2), so a fast drag whose next sample lands past a thin wall moves the unit through it (seen in the step 3 client test: a 20-unit-wide wall, 2-unit steps, the unit ended on the far side once the pointer was ~30 units past it). A swept test (or limiting each move to the last free position along the segment) would fix it. Server-side; unchanged behaviour.
