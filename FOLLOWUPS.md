@@ -116,3 +116,12 @@ Nothing here blocks new feature work.
 ### 16. Snapshots and layer ids
 - `snapshot_shape` rows point at `layer` ids. History draws a snapshot's shapes on the live layer canvas with the same id, so a snapshot taken before a `rebuild_scene` that recreated the layers (new ids) would draw nothing. Today `rebuild_scene` runs only in `setup` and on a game with no layers, so no snapshot can be affected; if a later step rebuilds live games, snapshot by layer `key` (or keep layer ids stable).
 - Step-3 dice rows (`game_state` set, `snapshot_id = 0`) are no longer clickable: the client reads only snapshots.
+
+## Client follow-ups from `step5-client`
+
+### 19. Server-described UI on the client
+- Tabs are keyed by `panel.key`. A panel whose key is `players`, `chat` or `log` is skipped (those ids belong to the built-in tabs); two panels with the same key show only the first (by `order`, id). The server should keep panel keys unique per game and outside those three (STEP5 clarification 9).
+- Chat and Log show `log_entry.text` only, without the sender's name (as before step 5; the server's chat text is the bare message). Showing `actor` → player name needs the player rows to be in before the log rows on the first subscription.
+- Old step-3/4 `action` rows (chat, dice, overrides) are not shown any more: the client reads only `log_entry`, which starts empty for games from before step 5.
+- `AppLayout` keeps the first tab active until the user clicks a tab, so the server panels (which arrive after the built-in tabs) become the default tab, as Setup was before.
+- `formSchema.check.ts` is the only automated client check; run it with `node client/src/__checks__/formSchema.check.ts` (Node ≥ 22.18). It is not part of `make all`.
