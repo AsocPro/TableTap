@@ -47,6 +47,7 @@ import DeleteOverlayReducer from "./delete_overlay_reducer";
 import DeleteTerrainReducer from "./delete_terrain_reducer";
 import DeleteUnderlayReducer from "./delete_underlay_reducer";
 import DeleteUnitReducer from "./delete_unit_reducer";
+import InvokeReducer from "./invoke_reducer";
 import JoinGameReducer from "./join_game_reducer";
 import LeaveGameReducer from "./leave_game_reducer";
 import PointerReducer from "./pointer_reducer";
@@ -62,7 +63,10 @@ import ActionRow from "./action_table";
 import CursorRow from "./cursor_table";
 import GamesRow from "./games_table";
 import LayerRow from "./layer_table";
+import LogEntryRow from "./log_entry_table";
+import MyPanelRow from "./my_panel_table";
 import MyUiShapeRow from "./my_ui_shape_table";
+import MyWidgetRow from "./my_widget_table";
 import OverrideRequestRow from "./override_request_table";
 import PlayerRow from "./player_table";
 import RulesetInfoRow from "./ruleset_info_table";
@@ -127,6 +131,20 @@ const tablesSchema = __schema({
       { name: 'layer_id_key', constraint: 'unique', columns: ['id'] },
     ],
   }, LayerRow),
+  logEntry: __table({
+    name: 'log_entry',
+    indexes: [
+      { accessor: 'game_id', name: 'log_entry_game_id_idx_btree', algorithm: 'btree', columns: [
+        'gameId',
+      ] },
+      { accessor: 'id', name: 'log_entry_id_idx_btree', algorithm: 'btree', columns: [
+        'id',
+      ] },
+    ],
+    constraints: [
+      { name: 'log_entry_id_key', constraint: 'unique', columns: ['id'] },
+    ],
+  }, LogEntryRow),
   overrideRequest: __table({
     name: 'override_request',
     indexes: [
@@ -221,6 +239,13 @@ const tablesSchema = __schema({
       { name: 'snapshot_shape_id_key', constraint: 'unique', columns: ['id'] },
     ],
   }, SnapshotShapeRow),
+  myPanel: __table({
+    name: 'my_panel',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyPanelRow),
   myUiShape: __table({
     name: 'my_ui_shape',
     indexes: [
@@ -228,6 +253,13 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyUiShapeRow),
+  myWidget: __table({
+    name: 'my_widget',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyWidgetRow),
 });
 
 /** The schema information for all reducers in this module. This is defined the same way as the reducers would have been defined in the server, except the body of the reducer is omitted in code generation. */
@@ -245,6 +277,7 @@ const reducersSchema = __reducers(
   __reducerSchema("delete_terrain", DeleteTerrainReducer),
   __reducerSchema("delete_underlay", DeleteUnderlayReducer),
   __reducerSchema("delete_unit", DeleteUnitReducer),
+  __reducerSchema("invoke", InvokeReducer),
   __reducerSchema("join_game", JoinGameReducer),
   __reducerSchema("leave_game", LeaveGameReducer),
   __reducerSchema("pointer", PointerReducer),
@@ -260,6 +293,8 @@ const proceduresSchema = __procedures(
 
 type __SchemaWithTableAccessorAliases = Omit<typeof tablesSchema.schemaType, "tables"> & {
   tables: typeof tablesSchema.schemaType.tables & {
+    /** @deprecated Use `logEntry` instead. This alias will be removed in the next major version. */
+    readonly "log_entry": Omit<typeof tablesSchema.schemaType.tables["logEntry"], "accessorName"> & { readonly accessorName: "log_entry" };
     /** @deprecated Use `overrideRequest` instead. This alias will be removed in the next major version. */
     readonly "override_request": Omit<typeof tablesSchema.schemaType.tables["overrideRequest"], "accessorName"> & { readonly accessorName: "override_request" };
     /** @deprecated Use `rulesetInfo` instead. This alias will be removed in the next major version. */
@@ -268,8 +303,12 @@ type __SchemaWithTableAccessorAliases = Omit<typeof tablesSchema.schemaType, "ta
     readonly "scene_shape": Omit<typeof tablesSchema.schemaType.tables["sceneShape"], "accessorName"> & { readonly accessorName: "scene_shape" };
     /** @deprecated Use `snapshotShape` instead. This alias will be removed in the next major version. */
     readonly "snapshot_shape": Omit<typeof tablesSchema.schemaType.tables["snapshotShape"], "accessorName"> & { readonly accessorName: "snapshot_shape" };
+    /** @deprecated Use `myPanel` instead. This alias will be removed in the next major version. */
+    readonly "my_panel": Omit<typeof tablesSchema.schemaType.tables["myPanel"], "accessorName"> & { readonly accessorName: "my_panel" };
     /** @deprecated Use `myUiShape` instead. This alias will be removed in the next major version. */
     readonly "my_ui_shape": Omit<typeof tablesSchema.schemaType.tables["myUiShape"], "accessorName"> & { readonly accessorName: "my_ui_shape" };
+    /** @deprecated Use `myWidget` instead. This alias will be removed in the next major version. */
+    readonly "my_widget": Omit<typeof tablesSchema.schemaType.tables["myWidget"], "accessorName"> & { readonly accessorName: "my_widget" };
   };
 };
 
@@ -288,11 +327,14 @@ const REMOTE_MODULE = {
 >;
 
 const tableAccessorAliases = {
+  "log_entry": "logEntry",
   "override_request": "overrideRequest",
   "ruleset_info": "rulesetInfo",
   "scene_shape": "sceneShape",
   "snapshot_shape": "snapshotShape",
+  "my_panel": "myPanel",
   "my_ui_shape": "myUiShape",
+  "my_widget": "myWidget",
 } as const;
 
 function __withTableAccessorAliases<T extends object>(target: T, freeze = false): T {
@@ -315,6 +357,8 @@ export type DbView = __DbConnectionImpl<typeof REMOTE_MODULE>["db"];
 
 type __TablesBase = __QueryBuilder<typeof tablesSchema.schemaType>;
 export type Tables = __TablesBase & {
+  /** @deprecated Use `logEntry` instead. This alias will be removed in the next major version. */
+  readonly "log_entry": __TablesBase["logEntry"];
   /** @deprecated Use `overrideRequest` instead. This alias will be removed in the next major version. */
   readonly "override_request": __TablesBase["overrideRequest"];
   /** @deprecated Use `rulesetInfo` instead. This alias will be removed in the next major version. */
@@ -323,8 +367,12 @@ export type Tables = __TablesBase & {
   readonly "scene_shape": __TablesBase["sceneShape"];
   /** @deprecated Use `snapshotShape` instead. This alias will be removed in the next major version. */
   readonly "snapshot_shape": __TablesBase["snapshotShape"];
+  /** @deprecated Use `myPanel` instead. This alias will be removed in the next major version. */
+  readonly "my_panel": __TablesBase["myPanel"];
   /** @deprecated Use `myUiShape` instead. This alias will be removed in the next major version. */
   readonly "my_ui_shape": __TablesBase["myUiShape"];
+  /** @deprecated Use `myWidget` instead. This alias will be removed in the next major version. */
+  readonly "my_widget": __TablesBase["myWidget"];
 };
 
 /** The tables available in this remote SpacetimeDB module. Each table reference doubles as a query builder. */

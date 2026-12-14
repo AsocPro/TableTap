@@ -7,6 +7,7 @@ pub mod reducers;
 pub mod seed;
 pub mod shapes;
 pub mod tables;
+pub mod ui;
 
 use spacetimedb::{ConnectionId, ReducerContext};
 
@@ -36,12 +37,17 @@ impl Ruleset for NoneRuleset {
         EnforcementMode::Off
     }
 
-    /// The border walls, then the scene (`rebuild_scene`).
+    /// The border walls, then the scene (`rebuild_scene`) and the panels (`rebuild_ui`).
     fn setup(&self, ctx: &ReducerContext, game: &Game) -> Result<(), String> {
         for t in shapes::border_terrain_lines(game.id) {
             project::insert_terrain(ctx, t)?;
         }
-        self.rebuild_scene(ctx, game)
+        self.rebuild_scene(ctx, game)?;
+        self.rebuild_ui(ctx, game)
+    }
+
+    fn rebuild_ui(&self, ctx: &ReducerContext, game: &Game) -> Result<(), String> {
+        ui::rebuild(ctx, game)
     }
 
     fn rebuild_scene(&self, ctx: &ReducerContext, game: &Game) -> Result<(), String> {

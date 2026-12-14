@@ -226,6 +226,18 @@ Add shape form fields. All numbers are integers between 0 and the board size.
 
 **Overrides** still replay through `on_invoke("none.delete")`.
 
+## Server implementation notes
+These reconcile the text above with the step-4 code (`step5-server`).
+- **Phases.** Phase A added everything new but kept the typed None reducers and the public `action` table, written in parallel with `log_entry` (dual-write), so the step-4 client keeps working. Phase C (after the client switches to `invoke`/`log_entry`) removes the typed reducers, makes `action` private and stops writing it.
+- **Panel audience also gates its widgets.** `my_widget` and `invoke` require both the widget's audience *and* its panel's audience to match the sender, so an `All` widget inside an `Owner` panel is owner-only. `Owner` visibility in the views also needs a `player` row (the views iterate the sender's players; `invoke` requires one anyway).
+- **Text widgets are never invocable**, whatever their `action_id`.
+- **Several widgets with the same `action_id`:** `invoke` tries them in id order and uses the first that matches; if none matches and at least one was a Form that failed validation, that form's error is returned instead of "Action not available".
+- **Form validation messages** are `"{label}: {problem}"` (e.g. `x: must be at least 0`); a submitted key that is not a *visible* field (unknown, or hidden by `show_if`) is rejected as `Unknown or hidden field "k"`. Visibility is evaluated over the submitted args with the client's rules (numbers compare as JavaScript would print them, e.g. `100`). The schema parser (`engine/form.rs`) mirrors `formSchema.ts` and is also run on every Form widget when it is written (`engine::ui::add_widget`).
+- **Add shape bounds:** as the client fixture `NONE_ADD_SHAPE_SCHEMA`, except `size`, `width`, `height`, `thickness` have `min: 1` (clarification 7); the fixture uses 0. Bounds come from the `games` row (`board_w`/`board_h`).
+- **Logging API:** `engine::log::log(ctx, game_id, actor, kind, text, snapshot_id)` writes `log_entry` and keeps the newest 500 per game. Until phase C the engine's `chat::log_action[_with_snapshot]` writes both an `action` row and a `log_entry` (kind mapped from the step-3 type; anything unmapped is `Action`).
+- **`rebuild_ui`** deletes and re-inserts the game's panels and widgets (new ids). `setup` calls it after `rebuild_scene`; `join_game` calls it when the game has no `panel` row (games from step 4).
+- **`player.tool`** is appended with `#[default("")]`, so publishing over step-4 data disconnects clients (they reconnect on their own).
+
 ## Client
 
 **New `components/WidgetPanel.ts`.** It renders one panel's `my_widget` rows, sorted by `order`:

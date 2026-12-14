@@ -5,13 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 use spacetimedb::rand::Rng;
-use spacetimedb::{ConnectionId, ReducerContext, Table};
+use spacetimedb::{ConnectionId, ReducerContext};
 
 use super::drag::release_unit;
 use super::project;
 use super::shapes::{is_border_wall, validate_shape};
 use super::tables::*;
 use crate::engine::auth::{require_finite, require_owner, require_player};
+use crate::engine::chat::log_action_with_snapshot;
 use crate::engine::enforce::gate;
 use crate::engine::geometry::find_item_at_point;
 use crate::engine::scene::{clear_ui, take_snapshot};
@@ -221,21 +222,12 @@ pub fn delete_all(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
 }
 
 /// Rolls a d6 and logs it with a scene snapshot (`take_snapshot`, at most 100 per game) for
-/// history replay. `game_state` is no longer written.
+/// history replay, as a `log_entry` (Roll) plus the legacy `action` row (until phase C).
 #[spacetimedb::reducer]
 pub fn roll_dice(ctx: &ReducerContext, game_id: u64) -> Result<(), String> {
     require_none_player(ctx, game_id)?;
     let dice_value = ctx.rng().gen_range(1..=6);
     let snapshot_id = take_snapshot(ctx, game_id);
-    ctx.db.action().insert(Action {
-        id: 0,
-        game_id,
-        timestamp: ctx.timestamp,
-        action_type: "DICE_ROLL".to_string(),
-        description: format!("🎲 Dice Roll: {}", dice_value),
-        actor: Some(ctx.sender()),
-        game_state: None,
-        snapshot_id,
-    });
+    log_action_with_snapshot(ctx, game_id, "DICE_ROLL", format!("🎲 Dice Roll: {}", dice_value), snapshot_id);
     Ok(())
 }

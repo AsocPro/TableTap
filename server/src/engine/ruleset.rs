@@ -21,13 +21,16 @@ pub trait Ruleset: Sync {
     /// Drop per-connection transient state (drags, previews). Called on Cancel, leave, connect
     /// and disconnect.
     fn on_release(&self, _ctx: &ReducerContext, _game: &Game, _conn: ConnectionId) {}
-    /// Raw pointer input. `hit` is the topmost hittable `scene_shape` under the raw point
+    /// Raw pointer input. `p.tool` is the player's active tool (`""` = default interaction). `hit` is the topmost hittable `scene_shape` under the raw point
     /// (`engine::scene::hit_test`), computed before this call.
     fn on_pointer(&self, ctx: &ReducerContext, game: &Game, p: &Player, ev: &PointerEvent, hit: Option<SceneRef>) -> Result<(), String>;
     /// Deletes the game's `layer`, `scene_shape` and `ui_shape` rows and re-projects them from
     /// the ruleset's private state. Idempotent. Called by `setup`, and by `join_game` when the
     /// game has no `layer` rows (upgrades step-3 databases).
     fn rebuild_scene(&self, ctx: &ReducerContext, game: &Game) -> Result<(), String>;
+    /// Deletes the game's `panel` and `widget` rows and recreates them (step 5). Idempotent.
+    /// Called by `setup`, and by `join_game` when the game has no `panel` rows.
+    fn rebuild_ui(&self, ctx: &ReducerContext, game: &Game) -> Result<(), String>;
     /// Execute an action. Reached through the gate, or directly when an override is approved.
     fn on_invoke(&self, _ctx: &ReducerContext, _game: &Game, _p: &Player, pr: &Proposal) -> Result<(), String> {
         Err(format!("Unknown action {}", pr.action_id))

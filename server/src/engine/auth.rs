@@ -95,6 +95,7 @@ pub fn upsert_player(ctx: &ReducerContext, game_id: u64, player_name: &str, colo
                 color,
                 online: true,
                 joined_at: ctx.timestamp,
+                tool: String::new(),
             }),
             true,
         )),

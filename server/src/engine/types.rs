@@ -106,3 +106,43 @@ pub struct SceneRef {
     /// The ruleset-owned id stored in the row's `entity` column.
     pub entity: u64,
 }
+
+// ---------------------------------------------------------------------------
+// Server-described UI (step 5, docs/STEP5_UI_CONTRACT.md)
+// ---------------------------------------------------------------------------
+
+/// What a `widget` row renders as. Unit-only, so variants can be appended.
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidgetKind {
+    Button,
+    Toggle,
+    Form,
+    Text,
+}
+
+/// Visual emphasis of a widget.
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidgetStyle {
+    Default,
+    Primary,
+    Danger,
+}
+
+/// Who sees a panel or widget: every player of the game, only `games.owner`, or only `viewer`.
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audience {
+    All,
+    Owner,
+    One,
+}
+
+/// The kind of a `log_entry` row.
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogKind {
+    Chat,
+    Roll,
+    Action,
+    System,
+    Warning,
+    Override,
+}

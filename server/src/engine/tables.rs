@@ -5,7 +5,7 @@
 
 use spacetimedb::{ConnectionId, Identity, Timestamp};
 
-use super::types::{EnforcementMode, OverrideStatus, Point2, RulesetKind, ShapeKind};
+use super::types::{Audience, EnforcementMode, LogKind, OverrideStatus, Point2, RulesetKind, ShapeKind, WidgetKind, WidgetStyle};
 use crate::rulesets::none::tables::GameState;
 
 #[spacetimedb::table(accessor = action, public)]
@@ -75,6 +75,10 @@ pub struct Player {
     /// True while at least one connection of this identity is connected.
     pub online: bool,
     pub joined_at: Timestamp,
+    /// The active tool (step 5), `""` = the ruleset's default interaction. Toggled by widgets;
+    /// reset when the identity's last connection closes.
+    #[default("")]
+    pub tool: String,
 }
 
 /// One row per connection that has sent pointer input in a game. Written by `pointer` only
@@ -282,4 +286,78 @@ pub struct SnapshotShape {
     pub font: String,
     pub entity: u64,
     pub hittable: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Server-described UI and the log (step 5, docs/STEP5_UI_CONTRACT.md). Written only through
+// `engine::ui` and `engine::log`.
+// ---------------------------------------------------------------------------
+
+/// A tab of widgets. Private; clients read the panels visible to them through `my_panel`.
+/// `key` is unique per game (the client keys tabs by it).
+#[derive(Clone, Debug, PartialEq)]
+#[spacetimedb::table(accessor = panel)]
+pub struct Panel {
+    #[auto_inc]
+    #[primary_key]
+    pub id: u64,
+    #[index(btree)]
+    pub game_id: u64,
+    pub key: String,
+    /// Tab label.
+    pub label: String,
+    pub order: i32,
+    pub audience: Audience,
+    /// Used when `audience` is `One`.
+    pub viewer: Option<Identity>,
+}
+
+/// One control of a panel. Private; clients read it through `my_widget`.
+#[derive(Clone, Debug, PartialEq)]
+#[spacetimedb::table(accessor = widget)]
+pub struct Widget {
+    #[auto_inc]
+    #[primary_key]
+    pub id: u64,
+    #[index(btree)]
+    pub game_id: u64,
+    #[index(btree)]
+    pub panel_id: u64,
+    pub order: i32,
+    pub kind: WidgetKind,
+    pub label: String,
+    /// What `invoke` runs. `""` for Text.
+    pub action_id: String,
+    /// Fixed arguments, a JSON object; `"{}"` if none.
+    pub args_json: String,
+    /// Form only: the form schema v1; `""` otherwise.
+    pub fields_json: String,
+    /// Text content, or help text under any other widget.
+    pub text: String,
+    pub enabled: bool,
+    /// `""` = no confirmation, otherwise the prompt.
+    pub confirm: String,
+    pub style: WidgetStyle,
+    /// Toggle only: the `player.tool` value this toggle turns on.
+    pub tool: String,
+    pub audience: Audience,
+    /// Used when `audience` is `One`.
+    pub viewer: Option<Identity>,
+}
+
+/// The game log (chat, rolls, rule and settings messages). At most `MAX_LOG_ENTRIES` per game.
+#[derive(Clone, Debug)]
+#[spacetimedb::table(accessor = log_entry, public)]
+pub struct LogEntry {
+    #[auto_inc]
+    #[primary_key]
+    pub id: u64,
+    #[index(btree)]
+    pub game_id: u64,
+    pub at: Timestamp,
+    pub actor: Option<Identity>,
+    pub kind: LogKind,
+    pub text: String,
+    /// The `snapshot` taken with this entry (dice rolls).
+    pub snapshot_id: Option<u64>,
 }
