@@ -22,7 +22,7 @@ server/src/
           geometry.rs (triangulate, rapier helpers, Collidable)}
   rulesets/mod.rs       pub mod none;
   rulesets/none/{mod.rs (NoneRuleset + static NONE), tables.rs (unit, terrain, underlay, overlay,
-          unit_drag, ShapeType, Position, GameState), seed.rs, reducers.rs (add_*, delete_*,
+          pointer_drag, ShapeType, Position, GameState), seed.rs, reducers.rs (add_*, delete_*,
           delete_at_coordinates, delete_all, roll_dice), drag.rs}
 ```
 - Moving code must not change any canonical table, column, reducer or index name, or any column order. The only signature change is `create_game`.
@@ -90,7 +90,7 @@ pub trait Ruleset: Sync {
     fn on_join(&self, _ctx: &ReducerContext, _game: &Game, _p: &Player) -> Result<(), String> { Ok(()) }
     fn on_leave(&self, _ctx: &ReducerContext, _game: &Game, _p: &Player) {}
     /// Drop per-player transient state (drags, previews). Called on Cancel, leave, connect and disconnect.
-    fn on_release(&self, _ctx: &ReducerContext, _game: &Game, _who: Identity) {}
+    fn on_release(&self, _ctx: &ReducerContext, _game: &Game, _conn: ConnectionId) {}
     fn hover(&self, _ctx: &ReducerContext, _game: &Game, _x: f32, _y: f32) -> Option<u64> { None } // removed in step 4
     fn on_pointer(&self, ctx: &ReducerContext, game: &Game, p: &Player, ev: &PointerEvent) -> Result<(), String>;
     /// Execute an action. Reached through the gate, or directly when an override is approved.
@@ -117,9 +117,9 @@ pub fn ruleset(kind: RulesetKind) -> &'static dyn Ruleset { match kind { Ruleset
   3. Call `setup`. For None this creates the border walls only.
   4. Call `on_join` for the creator.
 - **`join_game`:** calls `on_join` only when the player row is created, not on a rename.
-- **`leave_game`:** calls `on_release`, then `on_leave`, then deletes the player's rows.
+- **`leave_game`:** calls `on_release` for each of the caller's connections in that game, then `on_leave`, then deletes the player's rows.
 - **`init`:** seeds Game 1 and Game 2 with `RulesetKind::None`, enforcement `Off`, `setup`, and `none::seed::seed_demo`.
-- **Lifecycle:** `identity_connected` and `identity_disconnected` call `on_release(game, sender)` for every game where the identity has a player row. They keep the step-2 presence logic.
+- **Lifecycle:** `identity_connected` and `identity_disconnected` call `on_release(game, connection_id)` for this connection, in every game where the identity has a player row. They keep the step-2 presence logic.
 
 ## Enforcement (`engine/enforce.rs`)
 `pub fn gate(ctx, game: &Game, p: &Player, pr: Proposal) -> Result<Gate, String>`:
@@ -156,7 +156,7 @@ A game owner playing alone cannot approve their own requests. They should switch
   - `default_enforcement = Off`.
   - `hover` returns the unit under the pointer, using the step-2 logic.
   - `on_pointer` is the step-2 drag code.
-  - `on_release` deletes the identity's `unit_drag`.
+  - `on_release` deletes that connection's `pointer_drag` row. Since step 2, drags are tracked per connection.
 - **Typed reducers** keep their exact behavior. Each also checks `game.ruleset == RulesetKind::None`, and otherwise errors with "Game N does not use the None ruleset".
 - **The single None rule:** `judge` returns `Deny("Deleting needs the owner's approval")` for `action_id == "none.delete"` when the caller is not `game.owner`. Everything else is Allow. Under the default Off, `judge` never runs.
 - **Every single-object delete is gated.** That covers `delete_unit`, `delete_terrain`, `delete_underlay` and `delete_overlay`, plus `delete_at_coordinates` once it has resolved its target. Each one builds this proposal and passes it through `gate`:
