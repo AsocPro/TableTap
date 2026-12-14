@@ -12,6 +12,7 @@ export class GameSetupTab {
     private game_id: bigint;
     private deleteOneButton!: HTMLButtonElement;
     private deleteMultipleButton!: HTMLButtonElement;
+    private clearButton!: HTMLButtonElement;
 
     constructor(container: HTMLDivElement, dbConnection: DbConnection, canvas: HTMLCanvasElement, game_id: bigint) {
         this.container = container;
@@ -291,6 +292,8 @@ export class GameSetupTab {
         
         this.deleteOneButton = deleteOneButton;
         this.deleteMultipleButton = deleteMultipleButton;
+        this.clearButton = clearButton;
+        this.setCanClearAll(false);
 
         // Add event listeners
         deleteOneButton.addEventListener('click', () => {
@@ -328,30 +331,29 @@ export class GameSetupTab {
         return this.deleteMode || this.deleteOneMode;
     }
 
-    // Capture-phase listeners on the board (the canvas's parent) run before input.ts's
-    // listeners on the canvas. In delete mode a primary-button mousedown / single-finger
-    // touchstart on the board is swallowed so it never starts a drag on the server.
-    // Mouse moves and mouseups still reach the server (they are on document, not swallowed).
+    // A capture-phase listener on the board (the canvas's parent) runs before input.ts's
+    // pointerdown listener on the canvas. In delete mode a primary press on the board is
+    // swallowed so it never starts a drag on the server; the click that follows deletes.
+    // preventDefault stops the compatibility mouse events but not the click.
+    // Pointer moves and releases still reach the server (they are on document).
     private setupDeleteListeners() {
         const board = this.canvas.parentElement ?? this.canvas;
-        board.addEventListener('mousedown', (e) => {
-            if (!this.inDeleteMode || e.button !== 0 || e.target !== this.canvas) return;
-            e.stopImmediatePropagation();
-            e.preventDefault(); // like a normal board press: no text selection (click still fires)
-        }, { capture: true });
-        board.addEventListener('touchstart', (e) => {
+        board.addEventListener('pointerdown', (e) => {
             if (!this.inDeleteMode || e.target !== this.canvas) return;
-            // Two-finger gestures are pan/zoom (BoardView), not deletes
-            if (e.touches.length > 1) return;
+            // Middle-button pans and a second finger pans/zooms (BoardView), not deletes
+            if (e.button !== 0 || !e.isPrimary) return;
             e.stopImmediatePropagation();
-            e.preventDefault(); // no synthetic mouse events / click afterwards
-            const touch = e.touches[0];
-            if (touch) this.deleteAt(touch.clientX, touch.clientY);
-        }, { capture: true, passive: false });
+            e.preventDefault(); // like a normal board press: no text selection
+        }, { capture: true });
         this.canvas.addEventListener('click', (e) => {
             if (!this.inDeleteMode || e.button !== 0) return;
             this.deleteAt(e.clientX, e.clientY);
         });
+    }
+
+    // Clear All is offered only to the game's owner (the server enforces it anyway)
+    setCanClearAll(allowed: boolean) {
+        this.clearButton.style.display = allowed ? '' : 'none';
     }
 
     private deleteAt(clientX: number, clientY: number) {

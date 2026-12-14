@@ -10,6 +10,9 @@ import { Chat } from './components/Chat';
 import { BoardView } from './components/BoardView';
 import { AppLayout } from './components/AppLayout';
 import { BOARD_WIDTH, BOARD_HEIGHT } from './board';
+import { PlayersTab } from './tabs/PlayersTab';
+import { CursorLayer } from './components/CursorLayer';
+import { allGames, gameQueries, isOwner, onGames, type GameRow } from './net';
 
 export class Game {
     private boardElement: HTMLDivElement;
@@ -35,32 +38,32 @@ export class Game {
     private currentGameState: GameState;
     private renderer: Renderer;
     private dbConnection: DbConnection;
+    private cursorLayer: CursorLayer;
+    private setupTab!: GameSetupTab;
+    private playersTab!: PlayersTab;
     // Id of the action whose snapshot is shown instead of the live board (view-only, local)
     private selectedAction: bigint | null = null;
     private actionStates: Map<bigint, GameState> = new Map();
     private renderScheduled: boolean;
     private game_id: bigint;
 
-    constructor(root: HTMLElement, gameId: bigint, serverUri: string) {
+    // `dbConnection` is already connected, subscribed to `games` (start screen) and joined
+    // to this game.
+    constructor(root: HTMLElement, dbConnection: DbConnection, gameId: bigint) {
         this.game_id = gameId;
-        this.dbConnection = DbConnection.builder()
-            .withUri(serverUri)
-            .withDatabaseName('tabletap')
-            .onConnect((dbConnection, identity, token) => {
-
-                dbConnection.subscriptionBuilder()
-                    .onApplied((ctx) => {
-                        console.log("Subscription applied");
-                    })
-                    .subscribe([
-                        `SELECT * FROM unit WHERE game_id = ${this.game_id}`,
-                        `SELECT * FROM terrain WHERE game_id = ${this.game_id}`,
-                        `SELECT * FROM action WHERE game_id = ${this.game_id}`,
-                        `SELECT * FROM underlay WHERE game_id = ${this.game_id}`,
-                        `SELECT * FROM overlay WHERE game_id = ${this.game_id}`
-                    ]);
+        this.dbConnection = dbConnection;
+        dbConnection.subscriptionBuilder()
+            .onApplied(() => {
+                console.log("Subscription applied");
             })
-            .build();
+            .subscribe([
+                `SELECT * FROM unit WHERE game_id = ${this.game_id}`,
+                `SELECT * FROM terrain WHERE game_id = ${this.game_id}`,
+                `SELECT * FROM action WHERE game_id = ${this.game_id}`,
+                `SELECT * FROM underlay WHERE game_id = ${this.game_id}`,
+                `SELECT * FROM overlay WHERE game_id = ${this.game_id}`,
+                ...gameQueries(this.game_id),
+            ]);
 
         // Initialize empty game state
         this.currentGameState = {
@@ -82,6 +85,9 @@ export class Game {
             units: this.createCanvasLayer(3),
             overlay: this.createCanvasLayer(4)
         };
+        // Remote cursors on top of everything (pointer-events: none, so input still hits overlay)
+        this.cursorLayer = new CursorLayer(this.createCanvasLayer(5), this.dbConnection, this.game_id,
+            () => this.currentGameState.units);
 
         // Get the 2D contexts for each canvas
         this.ctx = {
@@ -111,6 +117,19 @@ export class Game {
 
         // Create the tabbed layout and mount it into the app root
         this.createUI(root);
+
+        // Owner-only UI follows the game's `owner` column
+        const gameChanged = (game: GameRow) => {
+            if (game.id === this.game_id) this.applyOwner(game);
+        };
+        onGames(this.dbConnection, { insert: gameChanged, update: (_old, game) => gameChanged(game) });
+        const game = allGames(this.dbConnection).find((g) => g.id === this.game_id);
+        if (game) this.applyOwner(game);
+    }
+
+    private applyOwner(game: GameRow) {
+        this.setupTab.setCanClearAll(isOwner(this.dbConnection, game));
+        this.playersTab.setOwner(game.owner);
     }
 
     private setupEntityCallbacks<T extends { id: bigint }>(
@@ -192,11 +211,12 @@ export class Game {
     // Keep the bitmaps sharp at the current zoom and device pixel ratio
     private onZoomChange(zoom: number) {
         const pixelRatio = window.devicePixelRatio || 1;
-        for (const layer of Object.values(this.canvasLayers)) {
+        for (const layer of [...Object.values(this.canvasLayers), this.cursorLayer.canvas]) {
             layer.width = Math.round(BOARD_WIDTH * zoom * pixelRatio);
             layer.height = Math.round(BOARD_HEIGHT * zoom * pixelRatio);
         }
         this.renderer.setScale(this.canvasLayers.terrain.width / BOARD_WIDTH);
+        this.cursorLayer.setScale(this.canvasLayers.terrain.width / BOARD_WIDTH);
         this.forceRender();
     }
 
@@ -211,6 +231,7 @@ export class Game {
     // Called for live table changes. The live mirror is already updated; while a history
     // snapshot is shown, nothing is repainted (returning to live repaints every layer).
     private markLayerDirty(layer: keyof typeof this.dirtyLayers) {
+      if (layer === 'units') this.cursorLayer.unitsChanged();
       if (this.selectedAction !== null) return;
       this.dirtyLayers[layer] = true;
       this.scheduleRender();
@@ -285,8 +306,10 @@ export class Game {
         const actionsContent = document.createElement('div');
         const chatContent = document.createElement('div');
         const logContent = document.createElement('div');
+        const playersContent = document.createElement('div');
 
-        new GameSetupTab(setupContent, this.dbConnection, this.canvasLayers.overlay, this.game_id);
+        this.setupTab = new GameSetupTab(setupContent, this.dbConnection, this.canvasLayers.overlay, this.game_id);
+        this.playersTab = new PlayersTab(playersContent, this.dbConnection, this.game_id);
         new ActionsTab(actionsContent, this.dbConnection, this.game_id);
         new Chat(chatContent, this.dbConnection, this.game_id);
         new ActionLog(logContent, this.dbConnection, (actionId) => this.drawFromGameState(actionId));
@@ -298,6 +321,7 @@ export class Game {
             { id: 'actions', label: 'Actions', content: actionsContent },
             { id: 'chat', label: 'Chat', content: chatContent },
             { id: 'log', label: 'Log', content: logContent },
+            { id: 'players', label: 'Players', content: playersContent },
         ]);
 
         // Mount the layout, then fit the board to the (now laid-out) view

@@ -25,9 +25,12 @@ body {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    /* safe: a long games list scrolls instead of being cut off at the top */
+    justify-content: safe center;
     gap: 12px;
+    box-sizing: border-box;
     padding: 16px;
+    overflow-y: auto;
     text-align: center;
 }
 
@@ -37,16 +40,166 @@ body {
 }
 
 .game-select input {
+    box-sizing: border-box;
     width: min(320px, 100%);
     padding: 10px;
     font-size: 16px; /* 16px stops iOS zooming the page on focus */
 }
 
 .game-select button {
+    box-sizing: border-box;
     width: min(320px, 100%);
     padding: 10px 16px;
     font-size: 16px;
     cursor: pointer;
+}
+
+.game-select h2 {
+    margin: 8px 0 0;
+    font-size: 18px;
+}
+
+.game-select .player-row {
+    display: flex;
+    gap: 8px;
+    width: min(320px, 100%);
+}
+
+.game-select .player-row input[type="text"] {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+}
+
+.game-select input[type="color"] {
+    width: 48px;
+    padding: 2px;
+    height: auto;
+    cursor: pointer;
+}
+
+.game-select .status {
+    min-height: 1.2em;
+    margin: 0;
+    color: #555;
+}
+
+.game-select .status.error {
+    color: #c0392b;
+}
+
+.game-list {
+    width: min(320px, 100%);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.game-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    background: #fff;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    text-align: left;
+}
+
+.game-item .game-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-wrap: anywhere;
+}
+
+.game-item .game-text span {
+    font-size: 13px;
+    color: #666;
+}
+
+.game-select .game-item button {
+    width: auto;
+}
+
+.game-empty {
+    color: #777;
+}
+
+.create-game {
+    width: min(320px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.game-select .create-game input,
+.game-select .create-game button {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+/* ---------- Players tab ---------- */
+
+.player-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.player {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid #eee;
+}
+
+.player.offline .player-name {
+    color: #888;
+}
+
+.player-swatch {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    border: 1px solid rgba(0, 0, 0, 0.2);
+}
+
+.player-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.player-you {
+    color: #888;
+    font-size: 13px;
+}
+
+.player-badge {
+    padding: 1px 6px;
+    border-radius: 8px;
+    background: #3498db;
+    color: #fff;
+    font-size: 12px;
+}
+
+.player-online {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    margin-left: auto;
+    border-radius: 50%;
+    background: #2ecc71;
+}
+
+.player.offline .player-online {
+    background: #bbb;
 }
 
 /* ---------- App shell ---------- */

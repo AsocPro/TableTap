@@ -72,3 +72,13 @@ Nothing here blocks new feature work.
 ## Client reconnect after a schema publish
 - **What:** In SpacetimeDB 2.18, a publish that appends columns or removes a table disconnects every client. The spike confirmed `onDisconnect` fires without an error and the SDK does **not** reconnect.
 - **To do:** Have the client reconnect with backoff, resubscribe, and call `join_game` again. Do this together with step 4, or sooner.
+
+## Client follow-ups from `step2-client`
+
+### 11. Cursor rows outside the board
+- The client sends idle pointer moves from anywhere on the page (the owner wants the server-side mouse stream kept), so a `cursor` row can sit far off the board (e.g. `x = 788, y = -51` after clicking in the side panel). Those cursors are simply not visible on other clients. The server could clamp cursor x/y, or mark the cursor as off-board, if it should be shown at the edge or hidden explicitly.
+
+### 12. Player list and leaving
+- `leave_game` has no UI yet, so every identity that ever joined stays in the Players tab (offline). There is no "back to games" button either; reloading without `?game=` returns to the start screen.
+- `create_game` returns no id, so the client takes the newest game owned by its identity after the reducer resolves (`net.createGame`). Two creates in flight from one identity could pick the wrong one.
+- The auth token is stored per server in localStorage, so tabs in the same browser share an identity (and player row) but have separate cursors. Clearing site data creates a new identity.

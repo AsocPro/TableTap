@@ -91,13 +91,16 @@ All shapes share the same `ShapeType` enum (Circle, Rectangle, Line, Polygon, Te
 
 | File/Dir | Purpose |
 |---|---|
-| `main.ts` | Entry point — start screen (game id + server address, `?server=` / `?game=`), iOS gesture blocking, instantiates `Game` |
-| `game.ts` | `Game` class — manages four stacked canvas layers, SpacetimeDB subscriptions, dirty-layer rendering loop; wires the tabs into `AppLayout` and the board into `BoardView` |
+| `main.ts` | Entry point — start screen (player name/color in localStorage, server address, games list with Join, Create game; `?server=` / `?game=`), iOS gesture blocking, hands the joined connection to `Game` |
+| `net.ts` | Adapter for docs/STEP2_PLAYERS_CONTRACT.md: connection + saved auth token, `games`/`player`/`cursor` rows, `create_game`/`join_game`/`pointer`. Only module touching those tables/reducers |
+| `game.ts` | `Game` class — manages four stacked canvas layers plus the cursor layer, per-game SpacetimeDB subscriptions, dirty-layer rendering loop; wires the tabs into `AppLayout` and the board into `BoardView`; owner-only Clear All |
 | `board.ts` | Board size constants and `boardPoint()` (client → board coordinates, zoom-proof) |
 | `components/BoardView.ts` | Scrollable, zoomable board viewport (buttons, ctrl+wheel, middle-drag, pinch); canvases re-render at zoom resolution |
 | `components/AppLayout.ts` | Full-screen layout: side panel on desktop, bottom tab bar + sheet on mobile |
 | `renderer.ts` | `Renderer` class — stateless shape drawing onto a `CanvasRenderingContext2D` |
-| `input.ts` | Mouse/touch event forwarding to the `pointer` reducer |
+| `input.ts` | Pointer Events → `pointer` reducer (Down/Move/Up/Cancel); moves coalesced to one per frame, flushed before Down/Up, sent while idle; Cancel on pointercancel/blur/hidden |
+| `components/CursorLayer.ts` | Top canvas drawing other connections' `cursor` rows (arrow, name, hover ring), smoothed cosmetically |
+| `tabs/PlayersTab.ts` | Players list: swatch, name, online dot, owner badge |
 | `tabs/GameSetupTab.ts` | Add/delete units, terrain, underlays, overlays |
 | `tabs/ActionsTab.ts` | Dice roll button |
 | `components/Chat.ts` | Chat UI (own tab) |
@@ -107,9 +110,9 @@ All shapes share the same `ShapeType` enum (Circle, Rectangle, Line, Polygon, Te
 
 ### Rendering pipeline
 
-`Game` maintains four overlapping `<canvas>` elements (z-index 1–4): terrain → underlay → units → overlay. Each layer has an independent dirty flag. When a SpacetimeDB table update fires its callback, the relevant layer is marked dirty and a `requestAnimationFrame` is scheduled. Only dirty layers are redrawn.
+`Game` maintains four overlapping `<canvas>` elements (z-index 1–4): terrain → underlay → units → overlay, plus the cursor layer (z-index 5, `pointer-events: none`, drawn by `CursorLayer`). Each shape layer has an independent dirty flag. When a SpacetimeDB table update fires its callback, the relevant layer is marked dirty and a `requestAnimationFrame` is scheduled. Only dirty layers are redrawn.
 
-Clicking an entry in the action log calls `drawFromGameState(actionId)`, which replaces the live render with the `GameState` snapshot stored inside that `Action` row. Input events are blocked while a historical state is displayed.
+Clicking an entry in the action log calls `drawFromGameState(actionId)`, which replaces the live render with the `GameState` snapshot stored inside that `Action` row. While a historical state is displayed, presses (pointer Down) are not sent; moves still are, so the cursor stays live.
 
 ### Multi-game support
 
