@@ -68,3 +68,13 @@ Nothing here blocks new feature work.
 ### 10. Dagger engine prunes its cache on a nearly full disk
 - The engine's GC targets `min-free-space` = 47 GB (`dagger core engine local-cache min-free-space`). With ~14 GB free on `/`, it prunes almost everything after each run (the worker dir was 28 MB), so every `make` recompiles all crates (~4.5 min) and re-downloads rust-std. Not a pipeline bug: free disk space, or lower the engine's GC thresholds in its `engine.toml`, to get caching back.
 
+
+## Client follow-ups from `step2-client`
+
+### 11. Cursor rows outside the board
+- The client sends idle pointer moves from anywhere on the page (the owner wants the server-side mouse stream kept), so a `cursor` row can sit far off the board (e.g. `x = 788, y = -51` after clicking in the side panel). Those cursors are simply not visible on other clients. The server could clamp cursor x/y, or mark the cursor as off-board, if it should be shown at the edge or hidden explicitly.
+
+### 12. Player list and leaving
+- `leave_game` has no UI yet, so every identity that ever joined stays in the Players tab (offline). There is no "back to games" button either; reloading without `?game=` returns to the start screen.
+- `create_game` returns no id, so the client takes the newest game owned by its identity after the reducer resolves (`net.createGame`). Two creates in flight from one identity could pick the wrong one.
+- The auth token is stored per server in localStorage, so tabs in the same browser share an identity (and player row) but have separate cursors. Clearing site data creates a new identity.
