@@ -157,3 +157,34 @@ Client checks, two browsers:
 - No console errors.
 
 When the gate passes, update RULESET_GUIDE.md: set the status column entries Testbed verified, list the engine gaps in §5, and the shared-kit candidates in §6.
+
+## Server implementation notes
+
+Built on branch `testbed` (`server/src/rulesets/testbed/`). Where the spec was ambiguous or incomplete, these are the choices made:
+
+1. **One move per activation.** A unit that already moved this activation (it is the `active_unit`) is denied another move: "A1 has already moved this activation" (an R3 variant). Without it, a unit could chain 6" moves and never trigger R4/R5.
+2. **R6 reasons.** Terrain: "Path blocked by Wall" (the terrain's name). Destination overlapping a unit: "Path blocked by B1". Base leaving the board: "Path blocked by the board edge". Deny rules are checked in the order R1, R2, R3, R5, R6, then the R4 warning; for attacks R1, R2, R3, R7, R10, R8, R9.
+3. **Attack tool clicks.** With no attacker chosen, Down on your own unit chooses it; Down on anyone else's unit does nothing. With an attacker chosen, Down on **any other unit, your own included**, proposes the attack (so R10 is reachable); Down on the attacker itself or on empty board clears the choice. The choice is cleared after every proposal, whatever the verdict.
+4. **Extra columns.** `testbed_seat` has an auto-inc `id` primary key. `testbed_unit` has a `color` column (the owner's `player.color` when handed out, refreshed when the owner rejoins), so the projection does not depend on the owner's `player` row, which is deleted on leave. A player who only renames/recolors with `join_game` (no `on_join`) keeps the old unit colour until they leave and rejoin.
+5. **New round opening seat.** The first seat that still has units (normally 0), so a round cannot open on a seat whose units are all destroyed. If no units exist at all, no new round starts.
+6. **Reset recreates units.** `testbed.reset` deletes every unit and hands out three fresh ones per seated player (destroyed units come back; unit ids change), then calls `rebuild_scene` and `rebuild_ui`. Tools are reset too.
+7. **Up uses the Up coordinates** for `to` (the client flushes the last Move before Up, so this equals the last preview).
+8. **Malformed args / missing units:** `judge` returns Allow (deny only when sure) and `on_invoke` returns the error.
+9. **End activation:** denied "Not your unit" when the active unit belongs to someone else, or when the caller owns no unit at all (spectators). With no activation in progress a seated player gets `Err("No activation in progress")` from `on_invoke`.
+10. **Summaries of widget actions.** `invoke` used to use the widget label as the proposal summary. A new trait hook `Ruleset::summarize` (default `None` = label) lets Testbed produce "End A1's activation", "Settings: move 6\", range 24\", quality 4+, attacks 2, wounds 3" and "Reset the game".
+11. **Settings.** Lowering `wounds` clamps every unit's `wounds_left`; raising it does not heal. A settings change rebuilds the UI (the form's defaults show the current values). The owner check is repeated in `on_invoke` (widget audience already enforces it).
+12. **Turn line in place.** The turn text is updated with the new generic `engine::ui::set_widget_text` (same widget id) after every activation, join and leave; panels are rebuilt only on settings change and reset. A player who leaves shows as "(away)".
+13. **Rules text:** one Text widget per rule line, because the client's Text widget collapses newlines.
+14. **Drop failure.** If `on_invoke` fails after a drop passed the gate, the error is logged as a Warning instead of returned: an `Err` would roll back the whole `pointer` call, including the drag release, and the ghost would keep following the cursor.
+15. **Off mode.** On commit the centre is clamped so the whole base stays on the board (the preview only clamps the centre to the board).
+16. **LOS** is the segment between centres, so a unit standing inside a ruin can neither see nor be seen across it (the segment starts inside the rect).
+17. **Concurrent drags.** Down on a unit another connection is dragging returns `Err("<name> is being moved by another player")`.
+18. **Seeding.** Game 3 is created only by `init`, i.e. on a fresh database. An upgraded database gets the ruleset (the `ruleset_info` row appears at the next connect) but no Game 3.
+19. **Logs.** Moves log `Action` with the summary as applied (after clamping), attacks log `Roll` (`A1 attacks B2: [5, 2] → 1 hit, B2 2/3`) and, on a kill, `Action` "B2 is destroyed". The log actor of a replayed override is the requester. "End activation" logs before the possible "Round N".
+
+### Server gate results (branch `testbed`)
+
+- Checks 1–7: a Node script using the `spacetimedb` 2.18.0 SDK and the generated bindings, holding one websocket per player (Alice owner, Bob, Carol spectator), so drags span several `pointer` calls and drop-to-commit is exercised for real. 149/149 assertions passed against the final module on a fresh database (Game 3 seeded). Check 7 runs `rebuild_scene` + `rebuild_ui` through `testbed.reset` twice and compares layers, scene shapes, panels and widgets.
+- Check 8: the step-5 module (`3775fcb`) was published as a separate database over HTTP, given data (a joined seeded game, a created None game with an added unit, a roll with snapshot, chat, Strict enforcement), then this module was published over it without clearing. 19/19: every pre-upgrade row of `games`, `player`, `unit`, `terrain`, `underlay`, `overlay`, `layer`, `scene_shape`, `panel`, `widget`, `log_entry`, `override_request`, `snapshot` unchanged; None games still usable; `ruleset_info` gains `testbed`; a Testbed game can be created. Not tested: the CLI publish path and a `make dev PERSIST=1` volume.
+- Check 9: `make all` passes; `make bindings` changes only `types.ts` (the `Testbed` variant plus the private `testbed_*` row types).
+- `rules.rs` unit tests pass with a host `cargo test` (not part of `make all`).
