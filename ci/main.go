@@ -63,12 +63,20 @@ func withSpacetime(ctr *dagger.Container) *dagger.Container {
 // rustBase is a Rust toolchain with the wasm target and cargo caches mounted.
 // The target dir lives in a cache volume (CARGO_TARGET_DIR) so incremental
 // builds are fast; anything you need afterwards must be copied out of it.
+//
+// The cargo volumes are shared by every source tree that runs this pipeline
+// (other checkouts, git worktrees), so they are mounted with
+// CacheSharingModeLocked: one build at a time uses them. Without the lock,
+// two concurrent builds race unpacking crates into the registry ("File
+// exists") and one build can pick up the other's output. See also the touch
+// in BuildServer.
 func rustBase(src *dagger.Directory) *dagger.Container {
+	locked := dagger.ContainerWithMountedCacheOpts{Sharing: dagger.CacheSharingModeLocked}
 	return dag.Container().
 		From(rustImage).
-		WithMountedCache("/usr/local/cargo/registry", dag.CacheVolume("tabletap-cargo-registry")).
-		WithMountedCache("/usr/local/cargo/git", dag.CacheVolume("tabletap-cargo-git")).
-		WithMountedCache("/target", dag.CacheVolume("tabletap-cargo-target")).
+		WithMountedCache("/usr/local/cargo/registry", dag.CacheVolume("tabletap-cargo-registry"), locked).
+		WithMountedCache("/usr/local/cargo/git", dag.CacheVolume("tabletap-cargo-git"), locked).
+		WithMountedCache("/target", dag.CacheVolume("tabletap-cargo-target"), locked).
 		WithEnvVariable("CARGO_TARGET_DIR", "/target").
 		WithMountedDirectory("/src", src.Directory("server")).
 		WithWorkdir("/src").
@@ -119,9 +127,16 @@ func (m *TabletapCi) BuildServer(
 	// +ignore=["**/node_modules", "**/target", "**/dist", ".git"]
 	src *dagger.Directory,
 ) *dagger.File {
+	// Cargo decides whether the tabletap crate is fresh by comparing source
+	// mtimes with the last build in the shared target volume. A tree whose
+	// sources are older than another tree's last build would silently reuse
+	// that build's WASM. Touching the crate's own sources forces cargo to
+	// recompile this crate from the source given here; dependencies keep
+	// their (hash-keyed) cached artifacts, so this costs only the crate itself.
 	return rustBase(src).
 		WithExec([]string{"sh", "-c",
-			"cargo build --locked --target wasm32-unknown-unknown --release && " +
+			"find /src -name '*.rs' -exec touch {} + && " +
+				"cargo build --locked --target wasm32-unknown-unknown --release && " +
 				"mkdir -p /out && cp /target/wasm32-unknown-unknown/release/tabletap.wasm /out/tabletap.wasm"}).
 		File("/out/tabletap.wasm")
 }
