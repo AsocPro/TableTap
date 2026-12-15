@@ -5,11 +5,13 @@
 use serde::{Deserialize, Serialize};
 use spacetimedb::{Identity, ReducerContext};
 
-use super::rules::{self, pt, Pt, Rect};
 use super::tables::*;
-use super::{ATTACK_ACTION, END_ACTION, MOVE_ACTION, SCALE};
+use super::{ATTACK_ACTION, END_ACTION, MOVE_ACTION, RUSH_ACTION, SCALE};
 use crate::engine::tables::Game;
 use crate::engine::types::{Proposal, Verdict};
+use crate::rules::terrain::{check_leg, los_blocker, Base, Obstacle, Shape, TerrainProps};
+use crate::rules::movement::{Allowance, Band, LegCheck, EPSILON};
+use crate::rules::{fmt_inches, fmt_limit, pt, Pt, Rect};
 
 /// `testbed.move` args.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -19,6 +21,10 @@ pub struct MoveArgs {
     pub from_y: f32,
     pub to_x: f32,
     pub to_y: f32,
+    /// The unit's `moved_in` when proposed. A replay is stale if it changed (the unit moved and
+    /// came back), so an old approval cannot push the total past what was approved.
+    #[serde(default)]
+    pub used_in: f32,
 }
 
 /// `testbed.attack` args.
@@ -26,6 +32,12 @@ pub struct MoveArgs {
 pub struct AttackArgs {
     pub attacker: u64,
     pub target: u64,
+}
+
+/// `testbed.rush` args: what pressing the Rush button does (`on`: declare, `!on`: cancel).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RushArgs {
+    pub on: bool,
 }
 
 /// The state the rules read, loaded once per judgement.
@@ -51,7 +63,7 @@ impl World {
             .testbed_turn()
             .game_id()
             .find(game.id)
-            .unwrap_or(TestbedTurn { game_id: game.id, round: 1, active_seat: 0, active_unit: None });
+            .unwrap_or(TestbedTurn { game_id: game.id, round: 1, active_seat: 0, active_unit: None, rush_declared: false });
         let mut units: Vec<TestbedUnit> = ctx.db.testbed_unit().game_id().filter(&game.id).collect();
         units.sort_by_key(|u| u.id);
         let mut terrain: Vec<TestbedTerrain> = ctx.db.testbed_terrain().game_id().filter(&game.id).collect();
@@ -72,14 +84,65 @@ pub fn centre(u: &TestbedUnit) -> Pt {
     pt(u.x, u.y)
 }
 
-pub fn rect(t: &TestbedTerrain) -> Rect {
-    Rect { x: t.x, y: t.y, w: t.w, h: t.h }
+/// Testbed terrain rows as library obstacles (axis-aligned rects with the `core.*` columns).
+impl Obstacle for TestbedTerrain {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn shape(&self) -> Shape {
+        Shape::Rect(Rect::new(self.x, self.y, self.w, self.h))
+    }
+    fn props(&self) -> TerrainProps {
+        TerrainProps { blocks_movement: self.blocks_movement, blocks_los: self.blocks_los, difficult: false }
+    }
 }
 
 /// A move's length in inches from the unit's current centre.
 pub fn move_inches(u: &TestbedUnit, to: Pt) -> f32 {
-    rules::to_inches(rules::distance(centre(u), to), SCALE)
+    SCALE.inches_between(centre(u), to)
 }
+
+/// Whether a declared rush applies to `u`: it is the active unit, or no activation is in
+/// progress (the declaration waits for the next unit the seat moves).
+pub fn rush_declared(w: &World, u: &TestbedUnit) -> bool {
+    w.turn.rush_declared && w.turn.active_unit.map_or(true, |id| id == u.id)
+}
+
+/// The unit's allowance this activation (R4/R5), minus what it already moved: with a declared
+/// rush, 2×`move_in` and nothing more; otherwise `move_in`, extendable to 2×`move_in` as an
+/// undeclared rush (R4's Warn).
+pub fn allowance(w: &World, u: &TestbedUnit) -> Allowance {
+    let m = w.settings.move_in;
+    if rush_declared(w, u) {
+        Allowance::new(2.0 * m, None, u.moved_in)
+    } else {
+        Allowance::new(m, Some(2.0 * m), u.moved_in)
+    }
+}
+
+/// Whether a total counts as rushed (past `move_in`, whatever was declared).
+pub fn past_move(w: &World, total: f32) -> bool {
+    total > w.settings.move_in + EPSILON
+}
+
+/// The ruler label and the leg part of summaries: `3.0" (total 6.0" / 6")`.
+pub fn leg_label(c: &LegCheck) -> String {
+    format!("{} (total {} / {})", fmt_inches(c.leg), fmt_inches(c.total), fmt_limit(c.limit))
+}
+
+/// Every unit's base except the mover's, both seats: units block movement like walls (R6),
+/// not line of sight.
+pub fn other_bases(w: &World, mover: u64) -> Vec<Base<'_>> {
+    w.units.iter().filter(|o| o.id != mover).map(|o| Base { name: &o.name, centre: centre(o), radius: o.radius }).collect()
+}
+
+/// Terrain and other units in one slice, for `check_leg` and `clamp_move`.
+pub fn movement_obstacles<'a>(terrain: &'a [TestbedTerrain], bases: &'a [Base<'a>]) -> Vec<&'a dyn Obstacle> {
+    terrain.iter().map(|t| t as &dyn Obstacle).chain(bases.iter().map(|b| b as &dyn Obstacle)).collect()
+}
+
+/// What the R6 reason calls the board edge.
+const BOARD_EDGE: &str = "the board edge";
 
 /// What a proposal asks for, parsed. `Other` covers actions with no rules (tool, settings,
 /// reset) and malformed args (which `on_invoke` rejects).
@@ -87,6 +150,7 @@ pub enum Act {
     Move { unit: u64, to: Pt },
     Attack { attacker: u64, target: u64 },
     End,
+    Rush { on: bool },
     Other,
 }
 
@@ -101,6 +165,10 @@ pub fn parse(pr: &Proposal) -> Act {
             Err(_) => Act::Other,
         },
         END_ACTION => Act::End,
+        RUSH_ACTION => match serde_json::from_str::<RushArgs>(&pr.args_json) {
+            Ok(a) => Act::Rush { on: a.on },
+            Err(_) => Act::Other,
+        },
         _ => Act::Other,
     }
 }
@@ -127,33 +195,18 @@ pub fn judge_move(w: &World, actor: Identity, u: &TestbedUnit, to: Pt) -> Verdic
     if let Err(reason) = may_activate(w, actor, u) {
         return Verdict::Deny(reason);
     }
-    if w.turn.active_unit == Some(u.id) {
-        // Deviation (TESTBED.md "Server implementation notes"): one move per activation.
-        return Verdict::Deny(format!("{} has already moved this activation", u.name));
+    // R4/R5 on the total of this activation's legs (multi-leg moves, TESTBED.md R4).
+    let c = allowance(w, u).check(move_inches(u, to));
+    let too_far = |c: &LegCheck| format!("Too far: {} total (max {})", fmt_inches(c.total), fmt_limit(c.max));
+    if c.band == Band::Over {
+        return Verdict::Deny(too_far(&c)); // R5
     }
-    let d = move_inches(u, to);
-    let max = w.settings.move_in;
-    if d > 2.0 * max {
-        return Verdict::Deny(format!("Too far: {} (max {})", rules::fmt_inches(d), rules::fmt_limit(2.0 * max))); // R5
+    // R6, per leg: the swept path against blocking terrain and every other unit, then the board.
+    let bases = other_bases(w, u.id);
+    if let Err(b) = check_leg(&movement_obstacles(&w.terrain, &bases), (w.board_w, w.board_h), centre(u), to, u.radius) {
+        return Verdict::Deny(format!("Path blocked by {}", b.name(BOARD_EDGE)));
     }
-    // R6: the swept path against blocking terrain, then the destination.
-    if let Some(t) = w
-        .terrain
-        .iter()
-        .find(|t| t.blocks_movement && rules::swept_circle_hits_rect(centre(u), to, u.radius, rect(t)))
-    {
-        return Verdict::Deny(format!("Path blocked by {}", t.name));
-    }
-    if let Some(other) = w.units.iter().find(|o| o.id != u.id && rules::circles_overlap(to, u.radius, centre(o), o.radius)) {
-        return Verdict::Deny(format!("Path blocked by {}", other.name));
-    }
-    if !rules::circle_on_board(to, u.radius, w.board_w, w.board_h) {
-        return Verdict::Deny("Path blocked by the board edge".to_string());
-    }
-    if d > max {
-        return Verdict::Warn(format!("Rush: {} can't attack this activation", u.name)); // R4
-    }
-    Verdict::Allow
+    c.verdict(|_| format!("Rush: {} can't attack this activation", u.name), too_far) // R4
 }
 
 /// The rules for an attack (R1–R3, R7–R10).
@@ -161,20 +214,36 @@ pub fn judge_attack(w: &World, actor: Identity, a: &TestbedUnit, t: &TestbedUnit
     if let Err(reason) = may_activate(w, actor, a) {
         return Verdict::Deny(reason);
     }
-    if a.rushed {
+    if a.rushed || rush_declared(w, a) {
         return Verdict::Deny(format!("{} rushed this activation", a.name)); // R7
     }
     if t.owner == a.owner || t.id == a.id {
         return Verdict::Deny("Can't attack your own unit".to_string()); // R10
     }
-    let d = rules::to_inches(rules::distance(centre(a), centre(t)), SCALE);
+    let d = SCALE.inches_between(centre(a), centre(t));
     if d > w.settings.range_in {
-        return Verdict::Deny(format!("Out of range: {} (max {})", rules::fmt_inches(d), rules::fmt_limit(w.settings.range_in))); // R8
+        return Verdict::Deny(format!("Out of range: {} (max {})", fmt_inches(d), fmt_limit(w.settings.range_in))); // R8
     }
-    if let Some(block) = w.terrain.iter().find(|x| x.blocks_los && rules::segment_hits_rect(centre(a), centre(t), rect(x))) {
+    if let Some(block) = los_blocker(&w.terrain, centre(a), centre(t)) {
         return Verdict::Deny(format!("No line of sight ({})", block.name)); // R9
     }
     Verdict::Allow
+}
+
+/// The Rush button. It targets the active unit (its owner only); with no activation in
+/// progress, a player of the active seat declares for their next move. Cancelling is refused
+/// once the total is past `move_in`: the unit has already rushed.
+fn judge_rush(w: &World, actor: Identity, on: bool) -> Verdict {
+    match w.turn.active_unit.and_then(|id| w.unit(id)) {
+        Some(u) if u.owner != actor => Verdict::Deny("Not your unit".to_string()),
+        Some(u) if !on && past_move(w, u.moved_in) => {
+            Verdict::Deny(format!("{} has already moved more than {}", u.name, fmt_limit(w.settings.move_in)))
+        }
+        Some(_) => Verdict::Allow,
+        None if !w.units.iter().any(|u| u.owner == actor) => Verdict::Deny("Not your unit".to_string()),
+        None if !w.units.iter().any(|u| u.owner == actor && u.seat == w.turn.active_seat) => Verdict::Deny("Not your turn".to_string()),
+        None => Verdict::Allow,
+    }
 }
 
 /// `Ruleset::judge` on a loaded world. Missing units and malformed args are allowed here and
@@ -197,6 +266,7 @@ pub fn verdict(w: &World, actor: Identity, act: &Act) -> Verdict {
             None if !w.units.iter().any(|u| u.owner == actor) => Verdict::Deny("Not your unit".to_string()),
             None => Verdict::Allow,
         },
+        Act::Rush { on } => judge_rush(w, actor, *on),
         Act::Other => Verdict::Allow,
     }
 }

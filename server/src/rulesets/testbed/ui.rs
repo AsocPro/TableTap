@@ -7,25 +7,27 @@ use spacetimedb::{Identity, ReducerContext};
 
 use super::judge::default_settings;
 use super::tables::*;
-use super::{END_ACTION, RESET_ACTION, SETTINGS_ACTION, TOOL_ACTION, TOOL_ATTACK};
+use super::{END_ACTION, RESET_ACTION, RUSH_ACTION, SETTINGS_ACTION, TOOL_ACTION, TOOL_ATTACK};
 use crate::engine::auth::find_player;
 use crate::engine::tables::Game;
 use crate::engine::types::{Audience, WidgetStyle};
-use crate::engine::ui::{add_panel, add_widget, clear_panels, set_widget_text, WidgetSpec};
+use crate::engine::ui::{add_panel, add_widget, clear_panels, set_widget_label, set_widget_text, WidgetSpec};
 
 pub const GAME_PANEL: &str = "game";
 pub const SETTINGS_PANEL: &str = "settings";
 /// `order` of the turn line in the Game panel.
 const TURN_TEXT_ORDER: i32 = 10;
+/// `order` of the Rush button in the Game panel.
+const RUSH_ORDER: i32 = 45;
 
 const RULE_LINES: [&str; 10] = [
     "R1 Only your own units act.",
     "R2 Act only on your seat's turn.",
     "R3 One activation per unit per round; finish it before the next.",
-    "R4 Move up to Move freely; up to 2× Move is a Rush (no attack).",
-    "R5 Never more than 2× Move.",
-    "R6 No moving through walls or crates, onto units or off the board.",
-    "R7 A unit that rushed can't attack.",
+    "R4 Move up to Move in total per activation, in one or more legs. A Rush (declared, or past Move) allows 2× Move but no attack.",
+    "R5 Never more than 2× Move in total.",
+    "R6 No leg may pass through walls, crates or other units, or leave the board.",
+    "R7 A unit that rushed (declared, or moved more than Move) can't attack.",
     "R8 Targets must be within Range.",
     "R9 Ruins and walls block line of sight.",
     "R10 You can't attack your own units.",
@@ -52,9 +54,24 @@ pub fn turn_text(ctx: &ReducerContext, game: &Game, leaving: Option<Identity>) -
     format!("Round {} · Turn: {} (seat {})", turn.round, who, seat_letter(turn.active_seat))
 }
 
-/// Updates the turn line in place (after an activation, a join or a leave).
+/// Updates the turn line (and the Rush button) in place (after an activation, a join or a leave).
 pub fn refresh_turn_text(ctx: &ReducerContext, game: &Game, leaving: Option<Identity>) {
     set_widget_text(ctx, game.id, GAME_PANEL, TURN_TEXT_ORDER, &turn_text(ctx, game, leaving));
+    refresh_rush_button(ctx, game);
+}
+
+/// The Rush button's label and args for the current turn: `Rush: off` (pressing declares,
+/// `{"on":true}`) or `Rush: on` (pressing cancels, `{"on":false}`). A Button, not a Toggle: a
+/// Toggle's pressed state is `player.tool`, which the Attack tool already uses.
+fn rush_button(ctx: &ReducerContext, game: &Game) -> (&'static str, String) {
+    let on = ctx.db.testbed_turn().game_id().find(game.id).is_some_and(|t| t.rush_declared);
+    (if on { "Rush: on" } else { "Rush: off" }, json!({ "on": !on }).to_string())
+}
+
+/// Updates the Rush button in place (same widget id).
+pub fn refresh_rush_button(ctx: &ReducerContext, game: &Game) {
+    let (label, args) = rush_button(ctx, game);
+    set_widget_label(ctx, game.id, GAME_PANEL, RUSH_ORDER, label, &args);
 }
 
 /// `Ruleset::rebuild_ui`. The Settings form's defaults are the current settings.
@@ -69,7 +86,15 @@ pub fn rebuild(ctx: &ReducerContext, game: &Game) -> Result<(), String> {
         g,
         40,
         WidgetSpec::toggle("Attack", TOOL_ACTION, json!({ "tool": TOOL_ATTACK }), TOOL_ATTACK)
-            .help("Click your unit, then the target."),
+            .help("Your active unit is picked; otherwise click your unit. Then click the target."),
+    )?;
+    let (rush_label, rush_args) = rush_button(ctx, game);
+    add_widget(
+        ctx,
+        g,
+        RUSH_ORDER,
+        WidgetSpec::button(rush_label, RUSH_ACTION, serde_json::from_str::<serde_json::Value>(&rush_args).map_err(|e| e.to_string())?)
+            .help("Declare before or during a move: 2× Move, no attack."),
     )?;
     add_widget(ctx, g, 50, WidgetSpec::button("End activation", END_ACTION, json!({})).style(WidgetStyle::Primary))?;
 

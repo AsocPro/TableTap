@@ -18,7 +18,8 @@ server/src/rulesets/<key>/
   project.rs   the only writer of scene_shape/ui_shape for this ruleset
   ui.rs        rebuild_ui: panels and widgets
   actions.rs   on_invoke: one arm per action_id
-  rules.rs     pure rule functions (distance, path, LOS, turn order): no ctx.db writes
+  rules.rs     optional: ruleset-specific pure rule functions (no ctx.db writes); generic
+               ones come from crate::rules (docs/RULES_LIBRARY.md)
   pointer.rs   on_pointer: drag / select / tool handling
 ```
 
@@ -26,6 +27,8 @@ Registering it takes three edits outside the folder:
 1. Append a variant to `RulesetKind` in `engine/types.rs`. Append only: stored enums never reorder.
 2. Add it to `ALL_RULESETS` and to the `match` in `engine/ruleset.rs::ruleset()`.
 3. Add `pub mod <key>;` in `rulesets/mod.rs`.
+
+**Use `crate::rules` for measurement, movement, LOS, dice and previews** (`Scale`, `Allowance`/`clamp_move`, `check_leg`/`los_blocker` over an `Obstacle` impl for your terrain rows, `turns`, `roll_pool`, `preview::*`): see `docs/RULES_LIBRARY.md`. It is opt-in; the engine never calls it.
 
 Nothing in `engine/` may name ruleset items except the dispatch in `ruleset.rs`. **The client needs no change.** If a ruleset seems to need client code, that is an engine gap: add a generic feature to the engine and the client, and list it below.
 
@@ -58,7 +61,7 @@ Nothing in `engine/` may name ruleset items except the dispatch in `ruleset.rs`.
 8. **Transient input state is keyed by `ConnectionId`.** A drag or selection belongs to one connection, and `on_release` deletes it. *Verified (None, Testbed).* Note that `ui_shape` is per viewer identity, not per connection.
 9. **Randomness comes from `ctx.rng()`**, and every roll is logged with `LogKind::Roll`, showing the dice. *Verified (None, Testbed).*
 10. **Owner-only controls use `Audience::Owner`.** `invoke` enforces widget audience, so the ruleset doesn't re-check it. *Verified (None, Testbed: the owner's browser shows the Settings tab, the second player's does not).*
-11. **Units of measure are the ruleset's.** The board is in board units (600×400). A ruleset that measures in inches defines one constant for the scale and converts only at its edges (labels, settings). *Verified (Testbed: `SCALE = 10`).*
+11. **Units of measure are the ruleset's.** The board is in board units (600×400). A ruleset that measures in inches defines one `rules::measure::Scale` constant and converts only at its edges (labels, settings). *Verified (Testbed: `SCALE = Scale::new(10.0)`).*
 12. **Terrain semantics use `core.*` names** (`blocks_movement`, `blocks_los`, `difficult`, ...), as in RULESETS.md "Terrain and asset semantics". Until the asset library exists they are columns on the ruleset's own terrain table, named after the `core.*` property. *Verified (Testbed: `blocks_movement`, `blocks_los`).*
 
 ## 4. Checklist for a new ruleset
@@ -93,6 +96,10 @@ Fixed in the engine and client (branch `ui-polish`):
 - **Multiline and collapsible Text widgets.** `\n` is a line break; a Text widget with a `label` is a collapsible section (`WidgetSpec::section`, STEP5 addendum). Testbed's rules are one section.
 - **Override banners no longer move the board** (client layout: they overlay the board viewport).
 
+Fixed in the engine (branch `rules-lib`):
+
+- **Updating a button's label and args in place.** Testbed's Rush button shows its state in its label and its args say what pressing does. Added `engine::ui::set_widget_label(ctx, game_id, panel_key, order, label, args_json)` (writes only on change; same widget id, so the client updates the button). A Toggle was not usable: its pressed state is `player.tool`, already taken by the Attack tool.
+
 Open (FOLLOWUPS.md #20):
 
 - No way to call `rebuild_scene`/`rebuild_ui` on demand (no reducer); Testbed reaches them through `testbed.reset`.
@@ -101,16 +108,6 @@ Open (FOLLOWUPS.md #20):
 - Text shapes still have no measuring: a ruleset cannot know a label's width, so it cannot avoid overlaps (Testbed keeps labels on the board by choosing the side by board half, not by width).
 - Seeded games are created only by `init`, so an upgraded database never gets a new seeded game.
 
-## 6. Candidates for a shared rules kit
+## 6. Shared rules library
 
-Pure helpers that more than one ruleset will want. They start inside a ruleset's `rules.rs`, written with no ruleset types in their signatures, and move to a shared module once a second ruleset needs them.
-
-From `server/src/rulesets/testbed/rules.rs` (plain `f32`, `Pt` and `Rect`; no tables, no `ctx`; unit tests in the file):
-
-- Units of measure: `to_inches`, `to_board`, `fmt_inches` (`7.2"`), `fmt_limit` (`6"`).
-- Measurement: `distance`, `point_segment_distance`, `point_rect_distance`, `segment_rect_distance`.
-- Path vs terrain: `swept_circle_hits_rect` (the whole swept segment, so fast drags can't tunnel through thin walls; FOLLOWUPS #13 for None).
-- LOS: `segment_hits_rect` (Liang–Barsky).
-- Bases and board: `circles_overlap`, `circle_on_board`, `clamp_circle_to_board`, `clamp_to_board`.
-- Turn order: `advance_turn` → `TurnAdvance::{Pass, Stay, NewRound}`, `opening_seat` (alternating activations; any number of seats).
-- Range rings are drawn by `testbed/project.rs::show_drag_preview`; the drawing helpers there (`ring`, `line`, `centred_text`, `text_beside`) are candidates for a shared preview kit once a second ruleset draws the same feedback.
+The candidates once listed here moved into `server/src/rules/` on branch `rules-lib`. See `docs/RULES_LIBRARY.md` for the modules, conventions, how to add to it, and what OPR is expected to use. Testbed uses all of it; None uses none of it.

@@ -6,6 +6,7 @@
 use spacetimedb::{CaseConversionPolicy, ReducerContext, Table};
 
 mod engine;
+mod rules;
 mod rulesets;
 
 use engine::auth::{go_offline, set_online};

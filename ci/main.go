@@ -7,8 +7,9 @@
 //	build-server – compile the Rust SpacetimeDB module to WASM
 //	build-client – bundle the TypeScript/Vite client
 //	check      – type-check the client (tsc --noEmit)
+//	test       – run the server's unit tests (cargo test, host target)
 //	bindings   – regenerate client/src/module_bindings from the server module
-//	all        – build-server + build-client + check (what CI should run)
+//	all        – check + test + build-client + build-server (what CI should run)
 //
 // Quick start (from the repository root; `make help` lists shortcuts):
 //
@@ -174,8 +175,28 @@ func (m *TabletapCi) Check(
 	return "client type-check passed", nil
 }
 
-// All builds the server and client and type-checks the client. This is what a
-// CI job should run.
+// Test runs the server's unit tests (`cargo test --locked`, the rules library
+// and anything else with #[cfg(test)]) on the host target, in the same image
+// and cargo caches as build-server. Host artifacts live next to the wasm ones
+// in the shared target volume (different target triple), so neither evicts
+// the other.
+//
+//	dagger -m ci call test
+func (m *TabletapCi) Test(
+	ctx context.Context,
+	// Repository root.
+	// +defaultPath="/"
+	// +ignore=["**/node_modules", "**/target", "**/dist", ".git"]
+	src *dagger.Directory,
+) (string, error) {
+	// Same touch as BuildServer: always test the source given, not a stale build.
+	return rustBase(src).
+		WithExec([]string{"sh", "-c", "find /src -name '*.rs' -exec touch {} + && cargo test --locked 2>&1"}).
+		Stdout(ctx)
+}
+
+// All type-checks the client, runs the server unit tests, and builds the client
+// and the server. This is what a CI job should run.
 //
 //	dagger -m ci call all
 func (m *TabletapCi) All(
@@ -188,13 +209,16 @@ func (m *TabletapCi) All(
 	if _, err := m.Check(ctx, src); err != nil {
 		return "", err
 	}
+	if _, err := m.Test(ctx, src); err != nil {
+		return "", err
+	}
 	if _, err := m.BuildClient(src).Sync(ctx); err != nil {
 		return "", err
 	}
 	if _, err := m.BuildServer(src).Sync(ctx); err != nil {
 		return "", err
 	}
-	return "server build, client build and type-check all passed", nil
+	return "type-check, server tests, client build and server build all passed", nil
 }
 
 // Bindings regenerates the TypeScript bindings from the compiled server module

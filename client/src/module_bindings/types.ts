@@ -442,6 +442,7 @@ export const TestbedTurn = __t.object("TestbedTurn", {
   round: __t.u32(),
   activeSeat: __t.u8(),
   activeUnit: __t.option(__t.u64()),
+  rushDeclared: __t.bool(),
 });
 export type TestbedTurn = __Infer<typeof TestbedTurn>;
 
@@ -458,6 +459,7 @@ export const TestbedUnit = __t.object("TestbedUnit", {
   activated: __t.bool(),
   rushed: __t.bool(),
   color: __t.string(),
+  movedIn: __t.f32(),
 });
 export type TestbedUnit = __Infer<typeof TestbedUnit>;
 

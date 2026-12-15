@@ -1,7 +1,5 @@
-//! Pure rule helpers: measurement, path and line-of-sight checks against axis-aligned rects,
-//! base overlap, and alternating-activation turn order. No `ctx`, no tables: every signature
-//! uses plain numbers or the small types below, so these can move to a shared rules kit
-//! (RULESET_GUIDE §6) once a second ruleset needs them.
+//! Plane geometry in board units: points, axis-aligned rects, distances, segment and swept-circle
+//! tests, base overlap and board bounds. Everything is a pure function of plain numbers.
 
 /// A point in board units.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -10,7 +8,7 @@ pub struct Pt {
     pub y: f32,
 }
 
-pub fn pt(x: f32, y: f32) -> Pt {
+pub const fn pt(x: f32, y: f32) -> Pt {
     Pt { x, y }
 }
 
@@ -24,51 +22,33 @@ pub struct Rect {
 }
 
 impl Rect {
-    fn max_x(&self) -> f32 {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, w, h }
+    }
+    pub fn max_x(&self) -> f32 {
         self.x + self.w
     }
-    fn max_y(&self) -> f32 {
+    pub fn max_y(&self) -> f32 {
         self.y + self.h
     }
-    fn corners(&self) -> [Pt; 4] {
+    pub fn centre(&self) -> Pt {
+        pt(self.x + self.w / 2.0, self.y + self.h / 2.0)
+    }
+    pub fn corners(&self) -> [Pt; 4] {
         [pt(self.x, self.y), pt(self.max_x(), self.y), pt(self.max_x(), self.max_y()), pt(self.x, self.max_y())]
     }
-}
-
-// ---------------------------------------------------------------------------
-// Units of measure
-// ---------------------------------------------------------------------------
-
-/// Board units → inches, with `scale` board units per inch.
-pub fn to_inches(board_units: f32, scale: f32) -> f32 {
-    board_units / scale
-}
-
-/// Inches → board units.
-pub fn to_board(inches: f32, scale: f32) -> f32 {
-    inches * scale
-}
-
-/// A length as players see it: one decimal and an inch mark (`7.2"`).
-pub fn fmt_inches(inches: f32) -> String {
-    format!("{:.1}\"", inches)
-}
-
-/// A setting as players see it: no decimals when whole (`6"`), else one (`6.5"`).
-pub fn fmt_limit(inches: f32) -> String {
-    if inches.fract() == 0.0 {
-        format!("{}\"", inches as i64)
-    } else {
-        fmt_inches(inches)
+    /// Whether `p` is inside or on the edge.
+    pub fn contains(&self, p: Pt) -> bool {
+        p.x >= self.x && p.x <= self.max_x() && p.y >= self.y && p.y <= self.max_y()
     }
 }
-
-// ---------------------------------------------------------------------------
-// Geometry
-// ---------------------------------------------------------------------------
 
 pub fn distance(a: Pt, b: Pt) -> f32 {
     ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt()
+}
+
+pub fn midpoint(a: Pt, b: Pt) -> Pt {
+    pt((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
 }
 
 /// Distance from `p` to the segment `a`–`b`.
@@ -135,6 +115,11 @@ pub fn circles_overlap(a: Pt, ra: f32, b: Pt, rb: f32) -> bool {
     distance(a, b) < ra + rb
 }
 
+/// Edge-to-edge distance between two circular bases (0 when they touch or overlap).
+pub fn base_gap(a: Pt, ra: f32, b: Pt, rb: f32) -> f32 {
+    (distance(a, b) - ra - rb).max(0.0)
+}
+
 /// Whether a circle lies entirely within a `w`×`h` board whose corner is (0, 0).
 pub fn circle_on_board(c: Pt, radius: f32, w: f32, h: f32) -> bool {
     c.x - radius >= 0.0 && c.y - radius >= 0.0 && c.x + radius <= w && c.y + radius <= h
@@ -152,49 +137,27 @@ pub fn clamp_to_board(p: Pt, w: f32, h: f32) -> Pt {
     pt(p.x.clamp(0.0, w.max(0.0)), p.y.clamp(0.0, h.max(0.0)))
 }
 
-// ---------------------------------------------------------------------------
-// Turn order (alternating activations)
-// ---------------------------------------------------------------------------
-
-/// What happens after the seat `current` finishes an activation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TurnAdvance {
-    /// The turn passes to this seat.
-    Pass(usize),
-    /// The same seat acts again (the others have nothing left to activate).
-    Stay,
-    /// Nothing is left unactivated: start a new round.
-    NewRound,
-}
-
-/// Alternating activations. `unactivated[s]` is how many units seat `s` can still activate.
-/// The next seat in order (wrapping) with something left gets the turn; else `current` keeps it
-/// if it has something left; else a new round starts.
-pub fn advance_turn(current: usize, unactivated: &[u32]) -> TurnAdvance {
-    let n = unactivated.len();
-    for step in 1..n {
-        let seat = (current + step) % n;
-        if unactivated[seat] > 0 {
-            return TurnAdvance::Pass(seat);
-        }
-    }
-    if unactivated.get(current).copied().unwrap_or(0) > 0 {
-        TurnAdvance::Stay
-    } else {
-        TurnAdvance::NewRound
-    }
-}
-
-/// The seat that opens a round: the first seat with any units (`units[s]`), or 0 if none has.
-pub fn opening_seat(units: &[u32]) -> usize {
-    units.iter().position(|&n| n > 0).unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const WALL: Rect = Rect { x: 290.0, y: 120.0, w: 20.0, h: 160.0 };
+    const WALL: Rect = Rect::new(290.0, 120.0, 20.0, 160.0);
+
+    #[test]
+    fn distances() {
+        assert_eq!(distance(pt(0.0, 0.0), pt(3.0, 4.0)), 5.0);
+        assert_eq!(midpoint(pt(0.0, 0.0), pt(10.0, 4.0)), pt(5.0, 2.0));
+        assert_eq!(point_segment_distance(pt(5.0, 5.0), pt(0.0, 0.0), pt(10.0, 0.0)), 5.0);
+        // Beyond an end: distance to that end.
+        assert_eq!(point_segment_distance(pt(13.0, 4.0), pt(0.0, 0.0), pt(10.0, 0.0)), 5.0);
+        // Degenerate segment.
+        assert_eq!(point_segment_distance(pt(3.0, 4.0), pt(0.0, 0.0), pt(0.0, 0.0)), 5.0);
+        assert_eq!(point_rect_distance(pt(300.0, 200.0), WALL), 0.0);
+        assert_eq!(point_rect_distance(pt(280.0, 200.0), WALL), 10.0);
+        assert_eq!(point_rect_distance(pt(287.0, 116.0), WALL), 5.0); // corner
+        assert_eq!(base_gap(pt(0.0, 0.0), 12.0, pt(30.0, 0.0), 12.0), 6.0);
+        assert_eq!(base_gap(pt(0.0, 0.0), 12.0, pt(20.0, 0.0), 12.0), 0.0);
+    }
 
     #[test]
     fn swept_path_through_thin_wall_is_blocked() {
@@ -204,6 +167,10 @@ mod tests {
         // Passing just above the wall: the centre clears it but the base does not.
         assert!(swept_circle_hits_rect(pt(250.0, 110.0), pt(350.0, 110.0), 12.0, WALL));
         assert!(!swept_circle_hits_rect(pt(250.0, 100.0), pt(350.0, 100.0), 12.0, WALL));
+        // Touching exactly is allowed.
+        assert!(!swept_circle_hits_rect(pt(278.0, 150.0), pt(278.0, 250.0), 12.0, WALL));
+        // A diagonal that clips only the corner.
+        assert!(swept_circle_hits_rect(pt(270.0, 105.0), pt(330.0, 115.0), 12.0, WALL));
     }
 
     #[test]
@@ -212,28 +179,19 @@ mod tests {
         assert!(!segment_hits_rect(pt(60.0, 100.0), pt(540.0, 100.0), WALL));
         assert!(segment_hits_rect(pt(300.0, 200.0), pt(300.0, 201.0), WALL)); // inside
         assert!(!segment_hits_rect(pt(280.0, 0.0), pt(280.0, 400.0), WALL)); // parallel, outside
+        assert!(segment_hits_rect(pt(290.0, 0.0), pt(290.0, 400.0), WALL)); // along an edge
+        assert!(!segment_hits_rect(pt(250.0, 100.0), pt(280.0, 119.0), WALL)); // stops short
     }
 
     #[test]
-    fn turns() {
-        assert_eq!(advance_turn(0, &[2, 3]), TurnAdvance::Pass(1));
-        assert_eq!(advance_turn(1, &[0, 2]), TurnAdvance::Stay);
-        assert_eq!(advance_turn(0, &[2, 0]), TurnAdvance::Stay); // solo player
-        assert_eq!(advance_turn(0, &[0, 0]), TurnAdvance::NewRound);
-        assert_eq!(opening_seat(&[0, 3]), 1);
-    }
-
-    #[test]
-    fn inches() {
-        assert_eq!(fmt_inches(to_inches(72.0, 10.0)), "7.2\"");
-        assert_eq!(fmt_limit(12.0), "12\"");
-        assert_eq!(fmt_limit(6.5), "6.5\"");
-    }
-
-    #[test]
-    fn board() {
+    fn overlap_and_board() {
+        assert!(circles_overlap(pt(0.0, 0.0), 12.0, pt(23.0, 0.0), 12.0));
+        assert!(!circles_overlap(pt(0.0, 0.0), 12.0, pt(24.0, 0.0), 12.0)); // touching
         assert!(circle_on_board(pt(12.0, 12.0), 12.0, 600.0, 400.0));
         assert!(!circle_on_board(pt(5.0, 200.0), 12.0, 600.0, 400.0));
         assert_eq!(clamp_circle_to_board(pt(5.0, 399.0), 12.0, 600.0, 400.0), pt(12.0, 388.0));
+        assert_eq!(clamp_circle_to_board(pt(5.0, 5.0), 30.0, 50.0, 400.0), pt(25.0, 30.0));
+        assert_eq!(clamp_to_board(pt(-3.0, 401.0), 600.0, 400.0), pt(0.0, 400.0));
+        assert!(WALL.contains(pt(290.0, 280.0)) && !WALL.contains(pt(289.9, 200.0)));
     }
 }
