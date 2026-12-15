@@ -3,6 +3,13 @@
 // row; nothing here knows about rulesets, layers or legacy shape tables.
 
 export type ShapeKindName = 'Circle' | 'Rectangle' | 'Line' | 'Polygon' | 'Text';
+export type TextAlignName = 'Left' | 'Center' | 'Right';
+export type TextBaselineName = 'Alphabetic' | 'Top' | 'Middle' | 'Bottom';
+
+const CANVAS_ALIGN: Record<TextAlignName, CanvasTextAlign> = { Left: 'left', Center: 'center', Right: 'right' };
+const CANVAS_BASELINE: Record<TextBaselineName, CanvasTextBaseline> = {
+    Alphabetic: 'alphabetic', Top: 'top', Middle: 'middle', Bottom: 'bottom',
+};
 
 // The visual columns shared by `scene_shape`, `ui_shape` and `snapshot_shape` (structural,
 // so any of the three generated row types fits).
@@ -21,11 +28,16 @@ export interface ShapeRow {
     opacity: number;
     text: string;
     font: string;
+    // Appended after step 4 (defaults Left / Alphabetic / 0 keep the step-4 rendering)
+    align: { tag: TextAlignName };
+    baseline: { tag: TextBaselineName };
+    strokeDash: number;
 }
 
 // The caller sets the base transform (board units → bitmap pixels) before drawing.
 // Local coordinates: Circle and Rectangle are centered on the origin, Line and Polygon use
-// `points`, Text is drawn at the origin (alphabetic baseline).
+// `points`, Text is anchored at the origin by `align` and `baseline`. A positive `strokeDash`
+// dashes every stroke (dash = gap, in local units).
 export function drawShape(ctx: CanvasRenderingContext2D, s: ShapeRow) {
     ctx.save();
     ctx.translate(s.x, s.y);
@@ -35,6 +47,7 @@ export function drawShape(ctx: CanvasRenderingContext2D, s: ShapeRow) {
     ctx.fillStyle = s.fill;
     ctx.strokeStyle = s.stroke;
     ctx.lineWidth = s.strokeWidth;
+    if (s.strokeDash > 0) ctx.setLineDash([s.strokeDash, s.strokeDash]);
 
     const fill = s.fill !== '';
     const stroke = s.stroke !== '';
@@ -66,6 +79,8 @@ export function drawShape(ctx: CanvasRenderingContext2D, s: ShapeRow) {
         case 'Text':
             if (fill) {
                 ctx.font = `${s.h}px ${s.font || 'Arial'}`;
+                ctx.textAlign = CANVAS_ALIGN[s.align.tag] ?? 'left';
+                ctx.textBaseline = CANVAS_BASELINE[s.baseline.tag] ?? 'alphabetic';
                 ctx.fillText(s.text, 0, 0);
             }
             break;

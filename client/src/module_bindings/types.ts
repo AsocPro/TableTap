@@ -267,6 +267,7 @@ export type RulesetInfo = __Infer<typeof RulesetInfo>;
 // The tagged union or sum type for the algebraic type `RulesetKind`.
 export const RulesetKind = __t.enum("RulesetKind", {
   None: __t.unit(),
+  Testbed: __t.unit(),
 });
 export type RulesetKind = __Infer<typeof RulesetKind>;
 
@@ -295,6 +296,13 @@ export const SceneShape = __t.object("SceneShape", {
   font: __t.string(),
   entity: __t.u64(),
   hittable: __t.bool(),
+  get align() {
+    return TextAlign;
+  },
+  get baseline() {
+    return TextBaseline;
+  },
+  strokeDash: __t.f32(),
 });
 export type SceneShape = __Infer<typeof SceneShape>;
 
@@ -351,6 +359,13 @@ export const SnapshotShape = __t.object("SnapshotShape", {
   font: __t.string(),
   entity: __t.u64(),
   hittable: __t.bool(),
+  get align() {
+    return TextAlign;
+  },
+  get baseline() {
+    return TextBaseline;
+  },
+  strokeDash: __t.f32(),
 });
 export type SnapshotShape = __Infer<typeof SnapshotShape>;
 
@@ -368,6 +383,102 @@ export const Terrain = __t.object("Terrain", {
   traversable: __t.bool(),
 });
 export type Terrain = __Infer<typeof Terrain>;
+
+export const TestbedAttacker = __t.object("TestbedAttacker", {
+  connectionId: __t.connectionId(),
+  gameId: __t.u64(),
+  identity: __t.identity(),
+  unitId: __t.u64(),
+});
+export type TestbedAttacker = __Infer<typeof TestbedAttacker>;
+
+export const TestbedDrag = __t.object("TestbedDrag", {
+  connectionId: __t.connectionId(),
+  gameId: __t.u64(),
+  identity: __t.identity(),
+  unitId: __t.u64(),
+  grabDx: __t.f32(),
+  grabDy: __t.f32(),
+  toX: __t.f32(),
+  toY: __t.f32(),
+});
+export type TestbedDrag = __Infer<typeof TestbedDrag>;
+
+export const TestbedSeat = __t.object("TestbedSeat", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  identity: __t.identity(),
+  seat: __t.u8(),
+});
+export type TestbedSeat = __Infer<typeof TestbedSeat>;
+
+export const TestbedSettings = __t.object("TestbedSettings", {
+  gameId: __t.u64(),
+  moveIn: __t.f32(),
+  rangeIn: __t.f32(),
+  quality: __t.u8(),
+  attacks: __t.u8(),
+  wounds: __t.u8(),
+});
+export type TestbedSettings = __Infer<typeof TestbedSettings>;
+
+export const TestbedTerrain = __t.object("TestbedTerrain", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  name: __t.string(),
+  x: __t.f32(),
+  y: __t.f32(),
+  w: __t.f32(),
+  h: __t.f32(),
+  blocksMovement: __t.bool(),
+  blocksLos: __t.bool(),
+  fill: __t.string(),
+  opacity: __t.f32(),
+});
+export type TestbedTerrain = __Infer<typeof TestbedTerrain>;
+
+export const TestbedTurn = __t.object("TestbedTurn", {
+  gameId: __t.u64(),
+  round: __t.u32(),
+  activeSeat: __t.u8(),
+  activeUnit: __t.option(__t.u64()),
+  rushDeclared: __t.bool(),
+});
+export type TestbedTurn = __Infer<typeof TestbedTurn>;
+
+export const TestbedUnit = __t.object("TestbedUnit", {
+  id: __t.u64(),
+  gameId: __t.u64(),
+  owner: __t.identity(),
+  seat: __t.u8(),
+  name: __t.string(),
+  x: __t.f32(),
+  y: __t.f32(),
+  radius: __t.f32(),
+  woundsLeft: __t.u8(),
+  activated: __t.bool(),
+  rushed: __t.bool(),
+  color: __t.string(),
+  movedIn: __t.f32(),
+});
+export type TestbedUnit = __Infer<typeof TestbedUnit>;
+
+// The tagged union or sum type for the algebraic type `TextAlign`.
+export const TextAlign = __t.enum("TextAlign", {
+  Left: __t.unit(),
+  Center: __t.unit(),
+  Right: __t.unit(),
+});
+export type TextAlign = __Infer<typeof TextAlign>;
+
+// The tagged union or sum type for the algebraic type `TextBaseline`.
+export const TextBaseline = __t.enum("TextBaseline", {
+  Alphabetic: __t.unit(),
+  Top: __t.unit(),
+  Middle: __t.unit(),
+  Bottom: __t.unit(),
+});
+export type TextBaseline = __Infer<typeof TextBaseline>;
 
 export const UiShape = __t.object("UiShape", {
   id: __t.u64(),
@@ -395,6 +506,13 @@ export const UiShape = __t.object("UiShape", {
   font: __t.string(),
   entity: __t.u64(),
   hittable: __t.bool(),
+  get align() {
+    return TextAlign;
+  },
+  get baseline() {
+    return TextBaseline;
+  },
+  strokeDash: __t.f32(),
 });
 export type UiShape = __Infer<typeof UiShape>;
 

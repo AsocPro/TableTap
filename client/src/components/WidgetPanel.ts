@@ -135,18 +135,39 @@ class ButtonWidget extends BaseWidget {
     }
 }
 
+// Text: `\n` in `text` is a line break (CSS `white-space: pre-line`, text set with
+// textContent). A Text widget with a non-empty `label` is a collapsible section: a <details>
+// (closed at first) whose <summary> is the label and whose body is the text. Whether it is
+// open is view-only state: it survives row updates and is never sent to the server.
 class TextWidget implements WidgetView {
-    readonly element = document.createElement('p');
+    readonly element: HTMLElement;
+    private body: HTMLElement;
+    private summary: HTMLElement | null = null;
 
     constructor(row: WidgetRow) {
-        this.element.className = 'widget widget-text';
+        if (row.label !== '') {
+            const details = document.createElement('details');
+            details.className = 'widget widget-section';
+            this.summary = document.createElement('summary');
+            this.summary.className = 'widget-section-summary';
+            this.body = document.createElement('p');
+            this.body.className = 'widget-text';
+            details.append(this.summary, this.body);
+            this.element = details;
+        } else {
+            this.element = this.body = document.createElement('p');
+            this.element.className = 'widget widget-text';
+        }
         this.update(row);
     }
 
+    // A label appearing or disappearing needs another element: WidgetPanel recreates the view
+    // (viewKind)
     update(row: WidgetRow) {
         this.element.dataset.widgetId = row.id.toString();
         this.element.dataset.kind = row.kind.tag;
-        this.element.textContent = row.text;
+        if (this.summary) this.summary.textContent = row.label;
+        this.body.textContent = row.text;
     }
 }
 
@@ -329,6 +350,11 @@ function sameRow(a: WidgetRow, b: WidgetRow): boolean {
         && a.style.tag === b.style.tag && a.tool === b.tool && a.active === b.active;
 }
 
+// The kind of view a row needs; a labelled Text (a collapsible section) is its own view kind
+function viewKind(row: WidgetRow): string {
+    return row.kind.tag === 'Text' && row.label !== '' ? 'TextSection' : row.kind.tag;
+}
+
 function compareRows(a: WidgetRow, b: WidgetRow): number {
     if (a.order !== b.order) return a.order - b.order;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
@@ -357,9 +383,9 @@ export class WidgetPanel {
         for (const row of sorted) {
             seen.add(row.id);
             const entry = this.entries.get(row.id);
-            if (!entry || entry.kind !== row.kind.tag) {
+            if (!entry || entry.kind !== viewKind(row)) {
                 entry?.view.element.remove();
-                this.entries.set(row.id, { kind: row.kind.tag, row, view: this.createView(row) });
+                this.entries.set(row.id, { kind: viewKind(row), row, view: this.createView(row) });
             } else if (!sameRow(entry.row, row)) {
                 entry.row = row;
                 entry.view.update(row);
@@ -391,7 +417,7 @@ export class WidgetPanel {
             case 'Text': return new TextWidget(row);
             default: {
                 // A kind added on the server before this client knows it
-                const view = new TextWidget({ ...row, text: '' });
+                const view = new TextWidget({ ...row, label: '', text: '' });
                 view.element.hidden = true;
                 return view;
             }

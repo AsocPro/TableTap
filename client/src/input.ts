@@ -37,6 +37,10 @@ export function handleInput(
     let lastMoveSent = 0;
 
     function send(kind: PointerKind, x: number, y: number) {
+        // A move coalesced into an animation frame can fire after the listeners were removed
+        // (Leave game): it would reach the server after leave_game, or be cut off by the
+        // disconnect that follows.
+        if (signal.aborted) return;
         sendPointer(dbConnection, game_id, kind, x, y);
     }
 

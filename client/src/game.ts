@@ -336,15 +336,21 @@ export class Game {
 
         this.boardView = new BoardView(this.boardElement, this.size, (zoom) => this.onZoomChange(zoom));
 
-        // Connection state and override requests sit above the board
+        // Connection state and override requests overlay the top of the board viewport (out of
+        // the layout flow, so the board never moves when a banner comes or goes). The overlay
+        // itself lets pointer events through; only the banners take them.
         this.connectionStatus = document.createElement('div');
         this.connectionStatus.className = 'connection-status';
         this.connectionStatus.id = 'connection-status';
         this.connectionStatus.hidden = true;
         const overrides = new OverrideBanner(this.dbConnection, this.game_id);
+        const overlay = document.createElement('div');
+        overlay.className = 'board-overlay';
+        overlay.append(this.connectionStatus, overrides.element);
+        this.boardView.element.appendChild(overlay);
         const boardColumn = document.createElement('div');
         boardColumn.className = 'board-column';
-        boardColumn.append(this.connectionStatus, overrides.element, this.boardView.element);
+        boardColumn.append(this.boardView.element);
 
         this.builtinTabs = [
             { id: 'players', label: 'Players', content: playersContent },

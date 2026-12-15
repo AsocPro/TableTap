@@ -127,3 +127,48 @@ Nothing here blocks new feature work.
 - Old step-3/4 `action` rows (chat, dice, overrides) are not shown any more: the client reads only `log_entry`, which starts empty for games from before step 5.
 - `AppLayout` keeps the first tab active until the user clicks a tab, so the server panels (which arrive after the built-in tabs) become the default tab, as Setup was before.
 - `formSchema.check.ts` is the only automated client check; run it with `node client/src/__checks__/formSchema.check.ts` (Node ≥ 22.18). It is not part of `make all`.
+
+## Server follow-ups from `testbed`
+
+### 20. Engine gaps found by the Testbed ruleset (RULESET_GUIDE §5)
+- No reducer runs `rebuild_scene`/`rebuild_ui` on demand; Testbed's acceptance check 7 reaches them through the owner's `testbed.reset`. An owner-only `rebuild_game(game_id)` would make idempotency checkable for every ruleset.
+- `ui_shape` is keyed by viewer identity. Two tabs of one identity share previews, and `on_release` of one tab deletes the other tab's preview of the same entity. Keying previews by connection would need a column (append with `#[default]`) and a `my_ui_shape` filter change.
+- `join_game` on an existing player (rename/recolor) calls no ruleset hook, so Testbed unit colours update only on the next `on_join` (leave + rejoin).
+- ~~Text widgets collapse newlines; Text shapes have no alignment; strokes cannot be dashed.~~ Done on `ui-polish`: `align`/`baseline`/`stroke_dash` shape columns (STEP4 addendum), multiline + collapsible Text widgets (STEP5 addendum). Text shapes still cannot be measured.
+- `init` seeds games only on a fresh database: upgraded databases get the Testbed ruleset (via `ruleset_info`) but no Game 3.
+
+### 21. Testbed details to revisit
+- Game 3 is owned by the module, so nobody sees its owner-only Settings panel or can reset it; test those in a game a player creates.
+- One move per activation is a server choice beyond the spec (TESTBED.md "Server implementation notes" 1).
+- An approved override of a move sets `active_unit` to that unit even if another unit was mid-activation; the other unit's activation is then abandoned without being marked activated (replays bypass `judge` by design).
+- Check 8 (upgrade) was run by publishing over HTTP (`PUT /v1/database/<name>`, same standalone v2.18.0) to a separate database, not with the CLI and not against a `make dev PERSIST=1` volume.
+
+## Client follow-ups from the Testbed browser gate
+
+### 22. Testbed in the browser (docs/rulesets/TESTBED.md "Client / E2E notes")
+- ~~Text alignment / estimated label widths~~ Done (`ui-polish`): Testbed uses `align`/`baseline`; reason and LOS labels pick their side by board half (Right-aligned in the right half), no width estimate. **Still open:** nothing measures text, so a label can still overlap terrain or another unit (e.g. the out-of-range label over Crates). Measuring would need a client → server channel or a server font-metrics table; not planned.
+- ~~The override banner pushes the board down~~ Done (`ui-polish`): banners overlay the top of the board viewport. They now cover the top strip of the viewport while shown (at fit zoom that is the margin above the board; zoomed in, they can hide part of the board until dismissed).
+- ~~The Game panel is tall~~ Done (`ui-polish`): the rules are one collapsible section; End activation is visible on a 390×844 phone.
+- Not exercised in the browser: Assisted mode, Cancel mid-drag (pointercancel / blur), two tabs of one identity, a spectator trying to act.
+
+## From `ui-polish`
+
+### 23. UI polish details to revisit
+- The `ui-polish` publish appends three columns to `scene_shape`, `ui_shape` and `snapshot_shape`, which disconnects connected clients (they reconnect automatically). Only fresh in-memory `make dev` databases were tested; the upgrade over persisted data was not run.
+- A labelled Text widget is always a collapsible section and always starts closed; there is no way to ask for it open by default (would need a column or a convention). Open/closed is per-element client state, so a panel rebuild (new widget ids, e.g. Testbed settings change or reset) closes it again.
+- `stroke_dash` is one number (dash = gap). Patterns (`[6, 2]`, dot-dash) would need another column.
+- `Left` maps to canvas `left`, not the canvas default `start`; identical for the LTR page, but an RTL page would differ from step 4.
+
+
+## From `rules-lib`
+
+### 24. Shared rules library and Testbed movement
+- **Difficult terrain** is only an extension point (`TerrainProps::difficult`, notes in `rules/movement.rs` and docs/RULES_LIBRARY.md). Implement when OPR phase 2 needs it (6" cap after crossing), with a `crosses_difficult` helper and tests.
+- **Partial LOS / cover** (several rays to a base, OPR's Cover rule) and edge-to-edge range are not in the library yet; Testbed still measures centre to centre.
+- **Units don't block line of sight.** They block movement (R6, Strict clamp) since the units follow-up; LOS (R9) still sees through them. A later rule could add `blocks_los` bases (OPR: models don't block LOS, but other systems' do).
+- **R4/R5/R6-terrain/edge are unreachable from a Strict drag** (the clamp prevents them); they are exercised in Assisted and through overrides. If a future ruleset needs Strict to *deny* instead of clamp, make the clamp a per-ruleset choice.
+- **Rush button with no activation** is pending on `testbed_turn` and adopted by the next unit the active seat moves; in Off anyone's next move adopts it. A per-unit declaration UI (select a unit, then Rush) would need a selection concept Testbed doesn't have.
+- **Rush label is global** (everyone sees "Rush: on"): fine for alternating activations; a per-viewer label would need an `Audience::One` widget per seat.
+- **The drag preview's clamp note is not redrawn by `rebuild_scene`** (rebuild shows the stored, already clamped `to` without the note until the next pointer move).
+- **`make test` runs host-target tests in the shared cargo target volume** (same lock as `build-server`), so it waits for a concurrent build and vice versa.
+- ~~**Short legs crowd the preview:** the ruler label sits 10 units above the midpoint, so on a ~1" leg it overlaps the unit and the "max 6\"" note; a remaining-allowance ring under ~1.2" is hidden under the base. Offsetting labels by the leg's direction (or a minimum offset from the base) would fix it.~~ Fixed: the labels sit beside the ghost, offset perpendicular to the leg, for every leg length.

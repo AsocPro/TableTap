@@ -12,6 +12,8 @@ import {
 import {
   ShapeKind,
   Point2,
+  TextAlign,
+  TextBaseline,
 } from "./types";
 
 
@@ -41,4 +43,11 @@ export default __t.row({
   font: __t.string(),
   entity: __t.u64(),
   hittable: __t.bool(),
+  get align() {
+    return TextAlign;
+  },
+  get baseline() {
+    return TextBaseline;
+  },
+  strokeDash: __t.f32().name("stroke_dash"),
 });

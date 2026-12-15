@@ -78,8 +78,14 @@ impl WidgetSpec {
     pub fn form(label: &str, action_id: &str, fields: Value) -> Self {
         WidgetSpec { fields_json: fields.to_string(), ..Self::new(WidgetKind::Form, label, action_id) }
     }
+    /// A Text widget. `\n` in `text` is a line break on the client.
     pub fn text(text: &str) -> Self {
         WidgetSpec { text: text.to_string(), ..Self::new(WidgetKind::Text, "", "") }
+    }
+    /// A Text widget with a label: the client shows it as a collapsible section, closed at first,
+    /// whose summary is `label` and whose body is `text` (STEP5 contract, addendum).
+    pub fn section(label: &str, text: &str) -> Self {
+        WidgetSpec { text: text.to_string(), ..Self::new(WidgetKind::Text, label, "") }
     }
     pub fn style(self, style: WidgetStyle) -> Self {
         WidgetSpec { style, ..self }
@@ -155,6 +161,39 @@ pub fn add_widget(ctx: &ReducerContext, panel_id: u64, order: i32, spec: WidgetS
         viewer: spec.viewer,
     });
     Ok(())
+}
+
+/// Updates the `text` of one widget in place, found by its panel's `key` and its `order`
+/// (writes only on change). Returns whether such a widget exists. Unlike `rebuild_ui`, this keeps
+/// the widget's id, so a client keeps its DOM (and any half-typed form input) for the panel.
+pub fn set_widget_text(ctx: &ReducerContext, game_id: u64, panel_key: &str, order: i32, text: &str) -> bool {
+    let Some(panel) = ctx.db.panel().game_id().filter(&game_id).find(|p| p.key == panel_key) else {
+        return false;
+    };
+    let Some(w) = ctx.db.widget().game_id().filter(&game_id).find(|w| w.panel_id == panel.id && w.order == order) else {
+        return false;
+    };
+    if w.text != text {
+        ctx.db.widget().id().update(Widget { text: text.to_string(), ..w });
+    }
+    true
+}
+
+/// Sets one widget's `label` and fixed `args_json` in place (the widget at `order` in the panel
+/// `panel_key`), writing only on change; `false` if there is no such widget. For a Button whose
+/// label shows a state ("Rush: off") and whose args say what pressing it does (`{"on":true}`):
+/// the widget keeps its id, so the client updates the button instead of rebuilding the panel.
+pub fn set_widget_label(ctx: &ReducerContext, game_id: u64, panel_key: &str, order: i32, label: &str, args_json: &str) -> bool {
+    let Some(panel) = ctx.db.panel().game_id().filter(&game_id).find(|p| p.key == panel_key) else {
+        return false;
+    };
+    let Some(w) = ctx.db.widget().game_id().filter(&game_id).find(|w| w.panel_id == panel.id && w.order == order) else {
+        return false;
+    };
+    if w.label != label || w.args_json != args_json {
+        ctx.db.widget().id().update(Widget { label: label.to_string(), args_json: args_json.to_string(), ..w });
+    }
+    true
 }
 
 /// Sets a player's tool (writes only on change).
@@ -268,7 +307,8 @@ fn my_widget(ctx: &ViewContext) -> Vec<MyWidget> {
 ///    a Form's args must pass its schema (visible fields only, all present, typed, in bounds);
 ///    otherwise `Err("Action not available")` (or the form's validation error);
 /// 4. the widget's fixed args override the form values;
-/// 5. `Proposal{action_id, merged args, summary: widget.label}` → `gate` → `on_invoke`.
+/// 5. `Proposal{action_id, merged args, summary}` → `gate` → `on_invoke`. The summary is
+///    `Ruleset::summarize` if it returns one (e.g. "End A1's activation"), else the widget label.
 #[spacetimedb::reducer]
 pub fn invoke(ctx: &ReducerContext, game_id: u64, action_id: String, args_json: String) -> Result<(), String> {
     let (game, player) = require_player(ctx, game_id)?;
@@ -341,11 +381,11 @@ pub fn invoke(ctx: &ReducerContext, game_id: u64, action_id: String, args_json: 
     let Some((widget, merged)) = chosen else {
         return Err(form_error.unwrap_or_else(|| "Action not available".to_string()));
     };
-    let proposal = Proposal {
-        action_id: widget.action_id.clone(),
-        args_json: Value::Object(merged).to_string(),
-        summary: widget.label.clone(),
-    };
+    let args_json = Value::Object(merged).to_string();
+    let summary = ruleset(game.ruleset)
+        .summarize(ctx, &game, &player, &widget.action_id, &args_json)
+        .unwrap_or_else(|| widget.label.clone());
+    let proposal = Proposal { action_id: widget.action_id.clone(), args_json, summary };
     match gate(ctx, &game, &player, proposal.clone())? {
         Gate::Proceed => ruleset(game.ruleset).on_invoke(ctx, &game, &player, &proposal),
         Gate::Stopped => Ok(()),

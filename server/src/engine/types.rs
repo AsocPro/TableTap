@@ -9,6 +9,8 @@ use spacetimedb::SpacetimeType;
 #[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RulesetKind {
     None,
+    /// The engine test game (docs/rulesets/TESTBED.md).
+    Testbed,
 }
 
 /// How strictly the engine applies a ruleset's `judge` verdicts.
@@ -93,6 +95,25 @@ pub enum ShapeKind {
     Line,
     Polygon,
     Text,
+}
+
+/// Horizontal alignment of a Text shape at its origin (canvas `textAlign`). Unit-only, append-only.
+/// `Left` is the step-4 behaviour and the column default.
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// Vertical anchor of a Text shape at its origin (canvas `textBaseline`). Unit-only, append-only.
+/// `Alphabetic` is the step-4 behaviour and the column default.
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextBaseline {
+    Alphabetic,
+    Top,
+    Middle,
+    Bottom,
 }
 
 /// What generic hit testing found under the pointer (plain Rust, not stored).

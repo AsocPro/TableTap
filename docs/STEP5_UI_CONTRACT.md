@@ -249,7 +249,7 @@ These reconcile the text above with the step-4 code (`step5-server`).
 - Button → `<button>`.
 - Toggle → `<button aria-pressed={active}>`.
 - Form → inputs built from `fields_json`, then a submit button. `show_if` is re-evaluated on every change.
-- Text → `<p>`.
+- Text → `<p>`; with a non-empty `label`, a collapsible `<details>` (addendum "Multiline and collapsible Text").
 
 Behavior:
 - `enabled = false` disables the control.
@@ -309,3 +309,13 @@ Behavior:
    - Reloading B resets the tool.
 7. **Dice and chat.** Roll Dice adds a clickable log entry. Chat works and appears in both Chat and Log.
 8. **Overrides.** The Strict-mode override from step 3, check 6, still works through the delete tool.
+
+## Addendum: multiline and collapsible Text (branch `ui-polish`)
+
+No schema change; this defines how the client renders `text` and the (previously unused) `label` of a Text widget.
+
+- **Line breaks.** `\n` in a Text widget's `text`, and in help text, is a line break: the client sets it with `textContent` and styles it `white-space: pre-line` (no HTML is interpreted; runs of spaces still collapse).
+- **Collapsible section.** A Text widget whose `label` is non-empty renders as `<details class="widget widget-section">` with `<summary>` = `label` and the text (line breaks as above) as its body. It starts **closed**. Open/closed is view-only client state (kept across row updates, never sent). A Text widget with an empty `label` is a plain `<p>` as before. If a row's label changes between empty and non-empty, the client recreates that widget's element.
+- **Server helper:** `WidgetSpec::section(label, text)` (a Text widget with a label); `WidgetSpec::text(text)` is unchanged.
+- Use a section for long, rarely read text (rules, reference tables) so the controls after it stay visible on a phone. Testbed: one section "Rules (R1–R10)" replaces ten one-line Text widgets.
+- Override banners (step 3) now overlay the top of the board viewport instead of being placed above it, so the board does not move when one appears; this is client layout only.

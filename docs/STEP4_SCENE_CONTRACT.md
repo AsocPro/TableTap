@@ -65,7 +65,7 @@ Append these columns:
 | `z` | i32 | Draw order, ascending. |
 
 ### `scene_shape` (public)
-The column order below is final.
+The column order below is final; columns added later are appended at the end (addendum "Text alignment and dashed strokes").
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -86,6 +86,9 @@ The column order below is final.
 | `font` | String | `""` means `Arial`. |
 | `entity` | u64 | Ruleset-owned id of the thing this shape depicts. 0 means none. |
 | `hittable` | bool | Whether hit testing and hover consider this shape. |
+| `align` | TextAlign | *Appended (addendum).* Text: horizontal anchor at the origin. Default `Left`. |
+| `baseline` | TextBaseline | *Appended (addendum).* Text: vertical anchor at the origin. Default `Alphabetic`. |
+| `stroke_dash` | f32 | *Appended (addendum).* Dash length and equal gap of the stroke, in local units. Default 0 (solid). |
 
 ### `ui_shape` (private)
 - Same columns as `scene_shape`, with one addition: `viewer: Identity` (btree), placed right after `game_id`.
@@ -275,3 +278,23 @@ These reconcile the text above with the step-3 code. The tables, columns and red
 5. **History.** Roll the dice and click the log entry: the snapshot shows. Reset View returns to the live board. After 101 rolls, the oldest entry is no longer clickable.
 6. **Editing.** Add one shape of each kind on each layer, delete them using both delete modes, then use Clear All. Strict-mode overrides (step 3, check 6) still work.
 7. **Cleanup.** Reload in the middle of a drag: the drag and the ui box are both cleaned up.
+
+## Addendum: text alignment and dashed strokes (branch `ui-polish`)
+
+Rulesets centred labels by estimating text width (`0.55 × size` per character) and could not dash a stroke (RULESET_GUIDE §5). Three columns are appended to `scene_shape`, `ui_shape` and `snapshot_shape` (in that order, after `hittable`, all with `#[default]`):
+
+```rust
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)] pub enum TextAlign { Left, Center, Right }
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)] pub enum TextBaseline { Alphabetic, Top, Middle, Bottom }
+```
+
+| Column | Type | Default | Meaning |
+|---|---|---|---|
+| `align` | TextAlign | `Left` | Text only: canvas `textAlign` (`left`/`center`/`right`) at the shape's origin. |
+| `baseline` | TextBaseline | `Alphabetic` | Text only: canvas `textBaseline` (`alphabetic`/`top`/`middle`/`bottom`) at the origin. |
+| `stroke_dash` | f32 | `0` | Every stroke of the shape is dashed with `setLineDash([d, d])` (local units, so it scales with `scale`) when `d > 0`; 0 is solid. Must be finite and ≥ 0. |
+
+- **Defaults keep the step-4 rendering.** `ShapeSpec::new` uses `Left`/`Alphabetic`/0, so a ruleset that never sets them (None) draws exactly as before (checked: Game 1's draw calls and a fit-zoom screenshot are identical before and after, 0 differing pixels).
+- **Rendering** (`renderer.ts`): Text sets `ctx.textAlign`/`ctx.textBaseline` from the row before `fillText(text, 0, 0)`; any kind with `stroke_dash > 0` calls `setLineDash` before drawing. `ShapeRow` gains `align`, `baseline`, `strokeDash`.
+- Text stays unhittable, so hit testing ignores the new columns. Snapshots copy them.
+- **Migration:** appended columns with defaults are an allowed auto-migration, and the enums are unit-only (append-only). Publishing this over a live database **disconnects every client**; the client reconnects and resubscribes on its own (BEST_PRACTICES §2).
