@@ -256,9 +256,33 @@ body {
     display: none;
 }
 
+/* Overlays the top of .board-area (game.ts): out of the layout flow, so the board does not
+   move. Pointer events pass through the overlay; only its visible children take them. */
+.board-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    pointer-events: none;
+}
+
+.board-overlay > * {
+    pointer-events: auto;
+}
+
 .override-banners {
     display: flex;
     flex-direction: column;
+    max-height: 50vh;
+    overflow-y: auto;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+
+.override-banners:empty {
+    display: none;
 }
 
 .override-banner {
