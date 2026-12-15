@@ -75,13 +75,13 @@ dagger -m ci call publish --stdb-token env:STDB_TOKEN \
 
 # Pieces
 dagger -m ci call publish-server --token env:STDB_TOKEN --db-name <db-name>
-dagger -m ci call publish-client --cf-token env:CF_TOKEN --cf-account-id env:CF_ACCOUNT_ID --hostname tabletap.asoc.pro
+dagger -m ci call publish-client --cf-token env:CF_TOKEN --cf-account-id env:CF_ACCOUNT_ID --db-name <db-name> --hostname tabletap.asoc.pro
 dagger -m ci call verify-dns --cf-token env:CF_TOKEN --cf-account-id env:CF_ACCOUNT_ID --hostname tabletap.asoc.pro
 ```
 
 - Maincloud database names are global (lowercase letters, digits, dashes).
 - **Publishing never deletes data.** An incompatible schema change fails the publish. A change that breaks connected clients also fails unless you add `--break-clients` (still never deletes data). `--reset-data` passes `--delete-data=always` and **destroys all data**; use it only in development.
-- The client bakes `wss://maincloud.spacetimedb.com` in as its default server (`build-client --server-uri`, read as `VITE_DEFAULT_SERVER`); `?server=` still overrides it.
+- The client bakes `wss://maincloud.spacetimedb.com` in as its default server (`build-client --server-uri`, read as `VITE_DEFAULT_SERVER`); `?server=` still overrides it. It also bakes in the database name (`--database-name`, `VITE_DATABASE_NAME`, default `tabletap`): `publish-client` and `publish` pass the same `--db-name` you published the module under, so the client and the module always agree. If the browser says it "can't establish a connection" to `.../v1/database/<name>/subscribe`, that database name doesn't exist on Maincloud.
 - `verify-dns` checks the zone, that the hostname is attached to the `tabletap` worker (`client/wrangler.jsonc`), that any DNS record is proxied, and that `https://<hostname>/` returns 200.
 - These functions are uncached, so repeating a call always re-runs it. Design notes: `docs/CLOUD_PUBLISH.md`.
 

@@ -84,7 +84,7 @@ spacetimedb-cli login --token "$STDB_TOKEN" >/dev/null
 // --hostname it also attaches that custom domain to the worker (Cloudflare
 // creates the DNS record; the zone must be on the same account).
 //
-//	dagger -m ci call publish-client --cf-token env:CF_TOKEN --cf-account-id env:CF_ACCOUNT_ID
+//	dagger -m ci call publish-client --cf-token env:CF_TOKEN --cf-account-id env:CF_ACCOUNT_ID --db-name my-db
 // +cache="never"
 func (m *TabletapCi) PublishClient(
 	ctx context.Context,
@@ -99,6 +99,9 @@ func (m *TabletapCi) PublishClient(
 	// SpacetimeDB address the client connects to by default.
 	// +default="wss://maincloud.spacetimedb.com"
 	serverUri string,
+	// Name the module was published under on Maincloud (see publish-server
+	// --db-name). The client connects to this database.
+	dbName string,
 	// Custom domain to attach to the worker (e.g. tabletap.asoc.pro). Empty
 	// deploys to workers.dev only.
 	// +optional
@@ -113,7 +116,7 @@ func (m *TabletapCi) PublishClient(
 		WithDirectory("/app", src.Directory("client"), dagger.ContainerWithDirectoryOpts{
 			Exclude: []string{"node_modules", "dist"},
 		}).
-		WithDirectory("/app/dist", m.BuildClient(src, serverUri)).
+		WithDirectory("/app/dist", m.BuildClient(src, serverUri, dbName)).
 		WithWorkdir("/app").
 		WithSecretVariable("CLOUDFLARE_API_TOKEN", cfToken).
 		WithSecretVariable("CLOUDFLARE_ACCOUNT_ID", cfAccountId).
@@ -158,7 +161,7 @@ func (m *TabletapCi) Publish(
 	if err != nil {
 		return "", fmt.Errorf("server publish failed, client not deployed: %w", err)
 	}
-	clientOut, err := m.PublishClient(ctx, src, cfToken, cfAccountId, maincloudWsUri, hostname)
+	clientOut, err := m.PublishClient(ctx, src, cfToken, cfAccountId, maincloudWsUri, dbName, hostname)
 	if err != nil {
 		return "", fmt.Errorf("client deploy failed (server was published): %w", err)
 	}

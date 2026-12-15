@@ -55,7 +55,10 @@ function byId<T extends { id: bigint }>(a: T, b: T) {
 
 // ---------- Connection ----------
 
-const DATABASE_NAME = 'tabletap';
+// Local dev publishes the module as `tabletap`. A cloud build bakes in the Maincloud
+// database name (VITE_DATABASE_NAME, set by `build-client --database-name`), because
+// Maincloud names are global and may differ.
+const DATABASE_NAME = import.meta.env.VITE_DATABASE_NAME || 'tabletap';
 // The SDK's automatic reconnect backs off from 1 s; cap the wait so a client comes back soon
 // after a module publish or a server restart.
 const RECONNECT_MAX_DELAY_MS = 8000;

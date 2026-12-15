@@ -155,10 +155,17 @@ func (m *TabletapCi) BuildClient(
 	// wss://maincloud.spacetimedb.com). Empty keeps the same-host default.
 	// +optional
 	serverUri string,
+	// SpacetimeDB database name baked into the bundle (the name the module was
+	// published under). Empty keeps the local-dev default, `tabletap`.
+	// +optional
+	databaseName string,
 ) *dagger.Directory {
 	ctr := clientBase(src)
 	if serverUri != "" {
 		ctr = ctr.WithEnvVariable("VITE_DEFAULT_SERVER", serverUri)
+	}
+	if databaseName != "" {
+		ctr = ctr.WithEnvVariable("VITE_DATABASE_NAME", databaseName)
 	}
 	return ctr.
 		WithExec([]string{"bunx", "vite", "build"}).
@@ -221,7 +228,7 @@ func (m *TabletapCi) All(
 	if _, err := m.Test(ctx, src); err != nil {
 		return "", err
 	}
-	if _, err := m.BuildClient(src, "").Sync(ctx); err != nil {
+	if _, err := m.BuildClient(src, "", "").Sync(ctx); err != nil {
 		return "", err
 	}
 	if _, err := m.BuildServer(src).Sync(ctx); err != nil {
@@ -278,7 +285,7 @@ func (m *TabletapCi) Dev(
 	persist bool,
 ) *dagger.Service {
 	wasm := m.BuildServer(src)
-	dist := m.BuildClient(src, "")
+	dist := m.BuildClient(src, "", "")
 
 	storage := "--in-memory"
 	publishData := "--delete-data=always"
