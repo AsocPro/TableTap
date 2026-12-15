@@ -38,26 +38,26 @@ Nothing in `engine/` may name ruleset items except the dispatch in `ruleset.rs`.
 | `setup` | `create_game` (and `init` for seeded games) | Create private state, then call `rebuild_scene` and `rebuild_ui` | Verified (None, Testbed) |
 | `on_join` / `on_leave` | A player row is created / deleted | Seat the player, hand out pieces, re-project and rebuild the UI if they show seat-dependent data. `on_leave` runs before the engine deletes the player row | Verified (Testbed: seats, spectators, leave keeps the seat, rejoin keeps the units) |
 | `on_release` | Cancel, leave, connect, disconnect | Delete this connection's transient state (drags, selections, previews) and its `ui_shape` rows | Verified (None, Testbed) |
-| `on_pointer` | Every `pointer` call, after auth, the cursor upsert and `hit_test` | Interpret raw input. Previews go to `ui_shape`. Game-changing outcomes become a `Proposal` and go through `gate` | Verified (None: live drag, no gate; Testbed: drag preview, drop-to-commit and tool clicks through `gate`) |
+| `on_pointer` | Every `pointer` call, after auth, the cursor upsert and `hit_test` | Interpret raw input. Previews go to `ui_shape`. Game-changing outcomes become a `Proposal` and go through `gate` | Verified (None: live drag, no gate; Testbed: drag preview, drop-to-commit and tool clicks through `gate`, in two browsers) |
 | `judge` | `gate`, unless enforcement is Off | Pure: read state, return `Allow`/`Warn`/`Deny`, never write | Verified (None: one Deny rule; Testbed: R1–R10, Warn and Deny, Off/Assisted/Strict) |
 | `on_invoke` | `gate` returned `Proceed`, or an override was approved | Apply the action. **Re-validate** everything that must hold whatever the verdict (the target still exists, it hasn't moved since the request) and return `Err` if not | Verified (None; Testbed: stale replay returns the error) |
 | `rebuild_scene` | `setup`; `join_game` when the game has no layers | Delete and re-project the whole scene from private state. Idempotent | Verified (None; Testbed: twice gives the same rows, through `testbed.reset`) |
 | `rebuild_ui` | `setup`; `join_game` when the game has no panels | Delete and recreate panels and widgets. Idempotent. For one changing line, prefer `engine::ui::set_widget_text` | Verified (None; Testbed: as above) |
-| `summarize` | `invoke`, before `gate` | Optional: a human summary for a widget proposal ("End A1's activation"); `None` keeps the widget label | Verified (Testbed) |
+| `summarize` | `invoke`, before `gate` | Optional: a human summary for a widget proposal ("End A1's activation"); `None` keeps the widget label | Verified (Testbed; the override banner shows the ruleset's summary) |
 | `on_tick` | Never yet (no scheduler) | — | Unverified |
 
 ## 3. Rules that every ruleset follows
 
 1. **State lives in private tables.** Players see only what the ruleset projects into `scene_shape` (everyone), `ui_shape` (one viewer, via the `my_ui_shape` view), `panel`/`widget` (via views) and `log_entry`. Never make a ruleset table public. *Verified (None).*
 2. **One writer for the scene.** Only `project.rs` calls `engine::scene` writers, so the scene can't drift from the state. *Verified (None).*
-3. **Every game-changing action is a `Proposal`.** It has an `action_id`, a `summary` a human can approve ("Move Trooper 1 8.4\" (max 6\")"), and `args_json` complete enough to replay later. It goes through `engine::enforce::gate`, then `on_invoke`. Widget actions get this from `invoke`. Pointer outcomes (a drop, a click with a tool) must call `gate` themselves. *Verified (None: delete tools; Testbed: drop-to-commit and the Attack tool).*
-4. **`judge` is a pure function of state and proposal.** The same function drives live feedback while dragging and the verdict at commit, so what the player saw is what they get. *Verified (Testbed: preview colour and reason match the Draft or the applied move).*
+3. **Every game-changing action is a `Proposal`.** It has an `action_id`, a `summary` a human can approve ("Move Trooper 1 8.4\" (max 6\")"), and `args_json` complete enough to replay later. It goes through `engine::enforce::gate`, then `on_invoke`. Widget actions get this from `invoke`. Pointer outcomes (a drop, a click with a tool) must call `gate` themselves. *Verified (None: delete tools; Testbed: drop-to-commit and the Attack tool, browser-tested: a denied drop gives the dragger a Draft banner, Approve applies the move, Reject leaves it).*
+4. **`judge` is a pure function of state and proposal.** The same function drives live feedback while dragging and the verdict at commit, so what the player saw is what they get. *Verified (Testbed, in the browser: preview colour and reason match the Draft or the applied move).*
 5. **Deny only when sure.** If an unimplemented rule could change the answer, return `Warn`. *Design rule; reviewed per ruleset.*
 6. **Replays can be stale.** An approved override runs `on_invoke` later, without `judge`. `on_invoke` checks that the state the proposal assumed still holds (the unit exists and is still at `from`) and returns `Err` otherwise. *Verified (Testbed).*
-7. **Feedback before commit.** Range rings, rulers, ghosts and LOS lines are `ui_shape` rows for the acting viewer, coloured by the live verdict: green Allow, amber Warn, red Deny. *Verified (Testbed: ghost, ruler label, LOS line).*
+7. **Feedback before commit.** Range rings, rulers, ghosts and LOS lines are `ui_shape` rows for the acting viewer, coloured by the live verdict: green Allow, amber Warn, red Deny. *Verified (Testbed, two browsers: ghost, ruler with inch text, range rings and LOS line, green/amber/red, drawn only for the acting viewer; the unit does not move until the drop).*
 8. **Transient input state is keyed by `ConnectionId`.** A drag or selection belongs to one connection, and `on_release` deletes it. *Verified (None, Testbed).* Note that `ui_shape` is per viewer identity, not per connection.
 9. **Randomness comes from `ctx.rng()`**, and every roll is logged with `LogKind::Roll`, showing the dice. *Verified (None, Testbed).*
-10. **Owner-only controls use `Audience::Owner`.** `invoke` enforces widget audience, so the ruleset doesn't re-check it. *Verified (None, Testbed).*
+10. **Owner-only controls use `Audience::Owner`.** `invoke` enforces widget audience, so the ruleset doesn't re-check it. *Verified (None, Testbed: the owner's browser shows the Settings tab, the second player's does not).*
 11. **Units of measure are the ruleset's.** The board is in board units (600×400). A ruleset that measures in inches defines one constant for the scale and converts only at its edges (labels, settings). *Verified (Testbed: `SCALE = 10`).*
 12. **Terrain semantics use `core.*` names** (`blocks_movement`, `blocks_los`, `difficult`, ...), as in RULESETS.md "Terrain and asset semantics". Until the asset library exists they are columns on the ruleset's own terrain table, named after the `core.*` property. *Verified (Testbed: `blocks_movement`, `blocks_los`).*
 
@@ -69,7 +69,7 @@ Nothing in `engine/` may name ruleset items except the dispatch in `ruleset.rs`.
 - [ ] Every `on_invoke` arm re-validates replayed args.
 - [ ] Off / Assisted / Strict each behave as `RULESETS.md` §6 says for each Deny rule.
 - [ ] Every connection-scoped row is cleared in `on_release`.
-- [ ] No client change. If you had to make one, it is generic and listed in §5.
+- [ ] No client change. If you had to make one, it is generic and listed in §5. (Testbed: no client change was needed; the browser gate found one unrelated generic client race, fixed and listed in §5.)
 - [ ] `make bindings` (enum variant added) and `make all` pass. The new variant is appended, so existing databases upgrade.
 - [ ] This guide's status column and §5 updated.
 
@@ -82,12 +82,16 @@ Fixed in the engine (Testbed build):
 - **Proposal summaries for widget actions.** `invoke` always used the widget label ("End activation"), so override banners could not name the unit. Added the trait hook `Ruleset::summarize(ctx, game, p, action_id, args_json) -> Option<String>` (default `None` = the label).
 - **Updating one widget in place.** Rebuilding all panels to change one text line gives every widget a new id (the client rebuilds the DOM and loses half-typed form input). Added `engine::ui::set_widget_text(ctx, game_id, panel_key, order, text)`, which writes only on change.
 
+Fixed in the client (Testbed browser gate):
+
+- **Pointer moves after Leave game.** A move coalesced into an animation frame was still sent after the input listeners were removed, so it raced `leave_game` and the disconnect ("Connection lost before the call was acknowledged" console warning). `input.ts` now drops sends once disposed. Not caused by the ruleset; any game hit it.
+
 Open (FOLLOWUPS.md #20):
 
 - No way to call `rebuild_scene`/`rebuild_ui` on demand (no reducer); Testbed reaches them through `testbed.reset`.
 - `ui_shape` is keyed by viewer identity, not connection, so two tabs of one identity share previews; `on_release` of one tab can delete the other tab's preview.
 - `join_game` on an existing player (rename/recolor) calls no ruleset hook, so pieces coloured by the player go stale until the next `on_join`.
-- Text widgets render one line (newlines collapse); Text shapes have no alignment, so centred labels are placed by an estimated width; strokes cannot be dashed (range rings).
+- Text widgets render one line (newlines collapse); Text shapes have no alignment or measuring, so centred labels and labels kept on the board are placed by an estimated width (`0.55 × size` per character); strokes cannot be dashed (range rings).
 - Seeded games are created only by `init`, so an upgraded database never gets a new seeded game.
 
 ## 6. Candidates for a shared rules kit

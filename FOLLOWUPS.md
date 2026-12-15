@@ -142,3 +142,11 @@ Nothing here blocks new feature work.
 - One move per activation is a server choice beyond the spec (TESTBED.md "Server implementation notes" 1).
 - An approved override of a move sets `active_unit` to that unit even if another unit was mid-activation; the other unit's activation is then abandoned without being marked activated (replays bypass `judge` by design).
 - Check 8 (upgrade) was run by publishing over HTTP (`PUT /v1/database/<name>`, same standalone v2.18.0) to a separate database, not with the CLI and not against a `make dev PERSIST=1` volume.
+
+## Client follow-ups from the Testbed browser gate
+
+### 22. Testbed in the browser (docs/rulesets/TESTBED.md "Client / E2E notes")
+- Text shapes have no alignment or measuring, so Testbed places labels by an estimated width (centred unit labels, labels flipped to stay on the board). A `Text` alignment column (append with `#[default]`), or measuring on the client, would make labels exact for every ruleset. A flipped label can overlap terrain.
+- The override banner is inserted above the board, so the board moves down while a banner shows (and back when it goes). An overlay or a fixed-height banner area would keep the board still under a drag.
+- The Game panel is tall (one Text widget per rule line); on a phone End activation is below the fold. A collapsible section or a multi-line Text widget (FOLLOWUPS #20) would shorten it.
+- Not exercised in the browser: Assisted mode, Cancel mid-drag (pointercancel / blur), two tabs of one identity, a spectator trying to act.

@@ -188,3 +188,28 @@ Built on branch `testbed` (`server/src/rulesets/testbed/`). Where the spec was a
 - Check 8: the step-5 module (`3775fcb`) was published as a separate database over HTTP, given data (a joined seeded game, a created None game with an added unit, a roll with snapshot, chat, Strict enforcement), then this module was published over it without clearing. 19/19: every pre-upgrade row of `games`, `player`, `unit`, `terrain`, `underlay`, `overlay`, `layer`, `scene_shape`, `panel`, `widget`, `log_entry`, `override_request`, `snapshot` unchanged; None games still usable; `ruleset_info` gains `testbed`; a Testbed game can be created. Not tested: the CLI publish path and a `make dev PERSIST=1` volume.
 - Check 9: `make all` passes; `make bindings` changes only `types.ts` (the `Testbed` variant plus the private `testbed_*` row types).
 - `rules.rs` unit tests pass with a host `cargo test` (not part of `make all`).
+
+## Client / E2E notes
+
+Browser gate on branch `testbed`: `make dev DB_PORT=13000 CLIENT_PORT=18080`, headless Chromium driven by Playwright with two independent contexts (A = Alice, owner and creator of the Testbed game; B = Bob), plus a third context for Game 3 and a 390×844 one for the mobile check. Assertions read the DOM, the public tables over `/sql` (`games`, `layer`, `scene_shape`, `log_entry`, `override_request`), and the canvas draw calls per layer (text, colours, alpha), recorded by an init script. **86/86 passed, no console errors or warnings** in any browser.
+
+| Check | Result |
+|---|---|
+| Create form offers "Testbed (engine test game)"; the new game and Game 3 list as "Rules: Strict"; Game 3 is joinable (3 units, Game tab, no Settings since the module owns it) | Pass (5) |
+| Board: 5 terrain rects with labels, 3 units per seat in the owner's colour with `A1 3` labels, Game panel (turn line, R1–R10, Attack toggle, End activation); Settings tab for A only | Pass (16) |
+| Drag preview, only in the dragger's browser: ghost, ruler `4.0"`, two range rings; green at 4", amber at 9" with the Rush text, red at 14" with `Too far: 14.0" (max 12")`; the unit stays put until the drop; a green drop commits and draws the active ring in both browsers; the preview is cleared | Pass (14) |
+| Overrides: a denied drop (R3, R5) gives the dragger a Draft banner; Request override → the other browser shows "Alice asks: …" with Approve/Reject, the dragger "Waiting for approval"; Reject leaves the unit, Approve applies the move | Pass (8) |
+| Turns: End activation updates the turn line in place (same DOM element); R2 "Not your turn" Draft for either player out of turn; activated units drawn at 0.45 | Pass (12) |
+| Attack: Attack toggle (`aria-pressed`, crosshair cursor), attacker ring, green LOS line with `27.5"`, click → `Roll` log row with dice in the Log tab, wounds label drops by the hits, activation ends and the tool turns off; a target behind the Wall gives a red line with "No line of sight (Wall)" and a Draft on click; an out-of-range label next to the right edge stays on the board | Pass (15) |
+| Settings: move 3" makes 4" amber and 7" red ("max 6\""); Save rebuilds the form with the new values; Reset restores positions, wounds, round 1 and seat A, keeping the settings | Pass (8) |
+| Enforcement Off from the Players tab: a 30" move through the Wall applies, no banner | Pass (2) |
+| Game 1 (None): live drag moves the unit before Up, Add shape, Roll Dice | Pass (4) |
+| Mobile 390×844: bottom tab bar, Game panel scrolls down to End activation | Pass (2) |
+
+**Client source changes:** none were needed for Testbed. The gate found one generic race (a pointer move flushed after Leave game, RULESET_GUIDE §5) and it is fixed in `client/src/input.ts`.
+
+**Server fixes from the gate** (`project.rs`, cosmetic): unit labels use 9 px so `A1 3` fits inside the base (11 px overflowed it); the white active ring has a thin dark edge (white alone was nearly invisible on the light board); the drag reason and LOS label flip to the left of the circle when they would run off the right edge (most of seat A's targets are at x = 540, so the label was clipped).
+
+**Left as is:** label placement is still estimated (`0.55 × size` per character); a flipped label can overlap terrain; range rings are plain circles; the Game panel is tall (on mobile End activation is below the fold, reachable by scrolling); the override banner pushes the board down while it shows.
+
+**Not covered in the browser:** Assisted mode, Cancel (pointercancel/blur) mid-drag, two tabs of one identity, spectators acting, a unit being destroyed (server gate check 6 covers it).
