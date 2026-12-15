@@ -14,7 +14,6 @@ use spacetimedb::{ConnectionId, ReducerContext, Table};
 use super::actions::{attack_summary, move_summary, on_invoke};
 use super::judge::{self, centre, AttackArgs, MoveArgs, World};
 use super::project::{self, UNITS};
-use super::rules::{self, pt, Pt};
 use super::state::{release_attacker, release_drag, release_connection};
 use super::tables::*;
 use super::{ATTACK_ACTION, MOVE_ACTION, SCALE, TOOL_ATTACK};
@@ -22,6 +21,8 @@ use crate::engine::enforce::gate;
 use crate::engine::log::log;
 use crate::engine::tables::{Game, Player};
 use crate::engine::types::{Gate, LogKind, PointerEvent, PointerKind, Proposal, SceneRef};
+use crate::rules::geom::clamp_to_board;
+use crate::rules::{distance, pt, Pt};
 
 /// A drop closer than this (board units) to the unit's centre is a click, not a move.
 const CLICK_SLOP: f32 = 0.5;
@@ -45,7 +46,7 @@ pub fn on_pointer(ctx: &ReducerContext, game: &Game, p: &Player, ev: &PointerEve
 // ---------------------------------------------------------------------------
 
 fn destination(game: &Game, d: &TestbedDrag, x: f32, y: f32) -> Pt {
-    rules::clamp_to_board(pt(x - d.grab_dx, y - d.grab_dy), game.board_w, game.board_h)
+    clamp_to_board(pt(x - d.grab_dx, y - d.grab_dy), game.board_w, game.board_h)
 }
 
 fn drag_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: ConnectionId, ev: &PointerEvent, hit: Option<SceneRef>) -> Result<(), String> {
@@ -88,7 +89,7 @@ fn drag_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: ConnectionI
             release_drag(ctx, &d);
             let Some(u) = ctx.db.testbed_unit().id().find(d.unit_id) else { return Ok(()) };
             let to = destination(game, &d, ev.x, ev.y);
-            if rules::distance(centre(&u), to) <= CLICK_SLOP {
+            if distance(centre(&u), to) <= CLICK_SLOP {
                 return Ok(()); // a click
             }
             let w = World::load(ctx, game);
@@ -146,7 +147,7 @@ fn attack_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: Connectio
         PointerKind::Down => match (picked, attacker, target) {
             (Some(a), Some(au), Some(t)) if t.id != au.id => {
                 release_attacker(ctx, &a);
-                let inches = rules::to_inches(rules::distance(centre(&au), centre(&t)), SCALE);
+                let inches = SCALE.inches_between(centre(&au), centre(&t));
                 let args = AttackArgs { attacker: au.id, target: t.id };
                 let proposal = Proposal {
                     action_id: ATTACK_ACTION.to_string(),

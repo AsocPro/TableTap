@@ -25,9 +25,16 @@ pub mod preview;
 pub mod terrain;
 pub mod turns;
 
+// Re-exports for callers; not every one is used yet.
+#[allow(unused_imports)]
 pub use dice::{count_hits, fmt_dice, roll_d6, roll_pool, Pool};
+#[allow(unused_imports)]
 pub use geom::{distance, midpoint, pt, Pt, Rect};
+#[allow(unused_imports)]
 pub use measure::{fmt_inches, fmt_limit, polyline_length, Scale};
+#[allow(unused_imports)]
 pub use movement::{Allowance, Band, LegCheck};
+#[allow(unused_imports)]
 pub use terrain::{check_leg, los_blocker, path_blocker, Base, Blocked, Obstacle, Shape, Terrain, TerrainProps};
+#[allow(unused_imports)]
 pub use turns::{advance_turn, opening_seat, TurnAdvance};

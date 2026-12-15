@@ -3,11 +3,9 @@
 //! state (RULESET_GUIDE §3.6) and returns `Err` if they no longer hold.
 
 use serde::Deserialize;
-use spacetimedb::rand::Rng;
 use spacetimedb::{ReducerContext, Table};
 
 use super::judge::{default_settings, AttackArgs, MoveArgs};
-use super::rules::{self, pt};
 use super::state;
 use super::tables::*;
 use super::{project, ui};
@@ -16,6 +14,9 @@ use crate::engine::log::log;
 use crate::engine::tables::{Game, Player};
 use crate::engine::types::{LogKind, Proposal};
 use crate::engine::ui::set_tool;
+use crate::rules::dice::roll_pool;
+use crate::rules::geom::clamp_circle_to_board;
+use crate::rules::{fmt_inches, fmt_limit, pt};
 
 /// How far (board units) a unit may be from a replayed move's `from` and still be "where it was".
 pub const FROM_TOLERANCE: f32 = 0.5;
@@ -52,11 +53,11 @@ fn whole(name: &str, v: f64, min: u8, max: u8) -> Result<u8, String> {
 }
 
 pub fn move_summary(name: &str, inches: f32, move_in: f32) -> String {
-    format!("Move {} {} (max {})", name, rules::fmt_inches(inches), rules::fmt_limit(move_in))
+    format!("Move {} {} (max {})", name, fmt_inches(inches), fmt_limit(move_in))
 }
 
 pub fn attack_summary(attacker: &str, target: &str, inches: f32) -> String {
-    format!("{} attacks {} ({})", attacker, target, rules::fmt_inches(inches))
+    format!("{} attacks {} ({})", attacker, target, fmt_inches(inches))
 }
 
 /// `Ruleset::summarize` for the widget actions.
@@ -153,8 +154,8 @@ fn apply_move(ctx: &ReducerContext, game: &Game, p: &Player, pr: &Proposal) -> R
     if (u.x - a.from_x).abs() > FROM_TOLERANCE || (u.y - a.from_y).abs() > FROM_TOLERANCE {
         return Err(format!("{} has moved since this was proposed", u.name));
     }
-    let to = rules::clamp_circle_to_board(pt(a.to_x, a.to_y), u.radius, game.board_w, game.board_h);
-    let inches = rules::to_inches(rules::distance(pt(u.x, u.y), to), SCALE);
+    let to = clamp_circle_to_board(pt(a.to_x, a.to_y), u.radius, game.board_w, game.board_h);
+    let inches = SCALE.inches_between(pt(u.x, u.y), to);
     let move_in = ctx.db.testbed_settings().game_id().find(game.id).unwrap_or_else(|| default_settings(game.id)).move_in;
     let name = u.name.clone();
     let id = u.id;
@@ -178,26 +179,15 @@ fn apply_attack(ctx: &ReducerContext, game: &Game, p: &Player, pr: &Proposal) ->
     let attacker = unit_in_game(ctx, game, a.attacker).ok_or_else(|| format!("Unit {} is gone", a.attacker))?;
     let target = unit_in_game(ctx, game, a.target).ok_or_else(|| format!("Unit {} is gone", a.target))?;
     let s = ctx.db.testbed_settings().game_id().find(game.id).unwrap_or_else(|| default_settings(game.id));
-    let dice: Vec<u8> = (0..s.attacks).map(|_| ctx.rng().gen_range(1..=6u8)).collect();
-    let hits = dice.iter().filter(|&&d| d >= s.quality).count() as u8;
+    let pool = roll_pool(&mut ctx.rng(), s.attacks as u32, s.quality);
+    let hits = pool.hits().min(u8::MAX as u32) as u8;
     let left = target.wounds_left.saturating_sub(hits);
-    let dice_text = dice.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(", ");
     log(
         ctx,
         game.id,
         Some(p.identity),
         LogKind::Roll,
-        format!(
-            "{} attacks {}: [{}] → {} hit{}, {} {}/{}",
-            attacker.name,
-            target.name,
-            dice_text,
-            hits,
-            if hits == 1 { "" } else { "s" },
-            target.name,
-            left,
-            s.wounds
-        ),
+        format!("{} attacks {}: {}, {} {}/{}", attacker.name, target.name, pool.summary(), target.name, left, s.wounds),
         None,
     );
     let target_name = target.name.clone();

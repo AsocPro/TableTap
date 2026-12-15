@@ -10,12 +10,13 @@
 use spacetimedb::{Identity, ReducerContext};
 
 use super::judge::{self, centre, World};
-use super::rules::{self, Pt};
 use super::tables::*;
 use super::SCALE;
 use crate::engine::scene::{self, ShapeSpec};
 use crate::engine::tables::Game;
-use crate::engine::types::{Point2, ShapeKind, TextAlign, TextBaseline, Verdict};
+use crate::engine::types::{ShapeKind, TextAlign, TextBaseline, Verdict};
+use crate::rules::preview::{centred_text, ghost, los_line, range_ring, ring, ruler, text_at, text_beside, verdict_color, verdict_reason};
+use crate::rules::{fmt_inches, Pt};
 
 pub const TERRAIN: &str = "terrain";
 pub const UNITS: &str = "units";
@@ -27,9 +28,6 @@ const LAYERS: [(&str, &str, i32); 3] = [(TERRAIN, "Terrain", 10), (UNITS, "Units
 /// get this high.
 pub const ATTACK_ENTITY: u64 = u64::MAX;
 
-pub const ALLOW_COLOR: &str = "#2ecc71";
-pub const WARN_COLOR: &str = "#f39c12";
-pub const DENY_COLOR: &str = "#e74c3c";
 const ACTIVE_RING: &str = "#ffffff";
 const ACTIVE_OUTLINE: &str = "#222222";
 const ATTACKER_RING: &str = "#8e44ad";
@@ -39,21 +37,6 @@ const RANGE_DASH: f32 = 4.0;
 const LABEL_SIZE: f32 = 11.0;
 /// Unit labels are smaller so `A1 3` fits inside a 12-unit-radius base.
 const UNIT_LABEL_SIZE: f32 = 9.0;
-
-pub fn verdict_color(v: &Verdict) -> &'static str {
-    match v {
-        Verdict::Allow => ALLOW_COLOR,
-        Verdict::Warn(_) => WARN_COLOR,
-        Verdict::Deny(_) => DENY_COLOR,
-    }
-}
-
-fn verdict_text(v: &Verdict) -> &str {
-    match v {
-        Verdict::Allow => "",
-        Verdict::Warn(r) | Verdict::Deny(r) => r,
-    }
-}
 
 /// The layer id for `key`, creating the three layers if they are missing.
 fn layer(ctx: &ReducerContext, game_id: u64, key: &str) -> u64 {
@@ -68,56 +51,6 @@ fn layer(ctx: &ReducerContext, game_id: u64, key: &str) -> u64 {
         }
     }
     found
-}
-
-// ---------------------------------------------------------------------------
-// Shape builders
-// ---------------------------------------------------------------------------
-
-/// Text centred on (x, y), horizontally and vertically.
-fn centred_text(text: &str, x: f32, y: f32, size: f32, fill: &str) -> ShapeSpec {
-    let mut s = text_at(text, x, y, size, fill);
-    s.align = TextAlign::Center;
-    s.baseline = TextBaseline::Middle;
-    s
-}
-
-/// Text beside a circle (centre `c`, radius `r`), vertically centred on `y`: to the right of the
-/// circle, or, when the circle is in the right half of the board, right-aligned to its left, so
-/// the text runs towards the middle of the board and stays on it without measuring.
-fn text_beside(text: &str, c: Pt, r: f32, y: f32, size: f32, fill: &str, board_w: f32) -> ShapeSpec {
-    let right_half = c.x > board_w / 2.0;
-    let x = if right_half { c.x - r - 4.0 } else { c.x + r + 4.0 };
-    let mut s = text_at(text, x, y, size, fill);
-    s.align = if right_half { TextAlign::Right } else { TextAlign::Left };
-    s.baseline = TextBaseline::Middle;
-    s
-}
-
-fn text_at(text: &str, x: f32, y: f32, size: f32, fill: &str) -> ShapeSpec {
-    let mut s = ShapeSpec::new(ShapeKind::Text, x, y);
-    s.text = text.to_string();
-    s.h = size;
-    s.fill = fill.to_string();
-    s
-}
-
-fn ring(c: Pt, radius: f32, stroke: &str, width: f32, opacity: f32) -> ShapeSpec {
-    let mut s = ShapeSpec::new(ShapeKind::Circle, c.x, c.y);
-    s.w = 2.0 * radius;
-    s.h = 2.0 * radius;
-    s.stroke = stroke.to_string();
-    s.stroke_width = width;
-    s.opacity = opacity;
-    s
-}
-
-fn line(a: Pt, b: Pt, stroke: &str, width: f32) -> ShapeSpec {
-    let mut s = ShapeSpec::new(ShapeKind::Line, a.x, a.y);
-    s.points = vec![Point2 { x: 0.0, y: 0.0 }, Point2 { x: b.x - a.x, y: b.y - a.y }];
-    s.stroke = stroke.to_string();
-    s.stroke_width = width;
-    s
 }
 
 // ---------------------------------------------------------------------------
@@ -190,22 +123,14 @@ pub fn show_drag_preview(ctx: &ReducerContext, viewer: Identity, w: &World, u: &
     let l = layer(ctx, u.game_id, UI);
     let color = verdict_color(v);
     let from = centre(u);
-    let move_r = rules::to_board(w.settings.move_in, SCALE);
-    let mut ghost = ring(to, u.radius, color, 2.0, 0.6);
-    ghost.fill = color.to_string();
-    let mid = Pt { x: (from.x + to.x) / 2.0, y: (from.y + to.y) / 2.0 };
-    let mut move_ring = ring(from, move_r, RANGE_RING, 1.5, 0.6);
-    move_ring.stroke_dash = RANGE_DASH;
-    let mut rush_ring = ring(from, 2.0 * move_r, RANGE_RING, 1.0, 0.35);
-    rush_ring.stroke_dash = RANGE_DASH;
+    let move_r = SCALE.to_board(w.settings.move_in);
     let mut specs = vec![
-        move_ring,
-        rush_ring,
-        line(from, to, color, 2.0),
-        ghost,
-        centred_text(&rules::fmt_inches(judge::move_inches(u, to)), mid.x, mid.y - 10.0, LABEL_SIZE + 1.0, color),
+        range_ring(from, move_r, RANGE_RING, 1.5, 0.6, RANGE_DASH),
+        range_ring(from, 2.0 * move_r, RANGE_RING, 1.0, 0.35, RANGE_DASH),
     ];
-    let reason = verdict_text(v);
+    let [ruler_line, ruler_label] = ruler(from, to, &fmt_inches(judge::move_inches(u, to)), color, LABEL_SIZE + 1.0);
+    specs.extend([ruler_line, ghost(to, u.radius, color), ruler_label]);
+    let reason = verdict_reason(v);
     if !reason.is_empty() {
         specs.push(text_beside(reason, to, u.radius, to.y, LABEL_SIZE + 1.0, color, w.board_w));
     }
@@ -231,13 +156,11 @@ pub fn show_attack_preview(
     let a = centre(attacker);
     let mut specs = vec![ring(a, attacker.radius + 6.0, ATTACKER_RING, 3.0, 1.0)];
     if let Some((t, v)) = target {
-        let color = verdict_color(v);
         let b = centre(t);
-        specs.push(line(a, b, color, 2.0));
-        let inches = rules::fmt_inches(rules::to_inches(rules::distance(a, b), SCALE));
-        let reason = verdict_text(v);
+        let inches = fmt_inches(SCALE.inches_between(a, b));
+        let reason = verdict_reason(v);
         let label = if reason.is_empty() { inches } else { format!("{} {}", inches, reason) };
-        specs.push(text_beside(&label, b, t.radius, b.y - t.radius, LABEL_SIZE + 1.0, color, board_w));
+        specs.extend(los_line(a, b, t.radius, &label, verdict_color(v), LABEL_SIZE + 1.0, board_w));
     }
     scene::ui_set_entity_shapes(ctx, attacker.game_id, viewer, l, ATTACK_ENTITY, specs)
 }

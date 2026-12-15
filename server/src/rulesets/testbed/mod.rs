@@ -5,8 +5,7 @@
 //! | File | Contents |
 //! |---|---|
 //! | `tables.rs`  | `testbed_settings`, `testbed_seat`, `testbed_unit`, `testbed_terrain`, `testbed_turn`, `testbed_drag`, `testbed_attacker` |
-//! | `rules.rs`   | pure helpers: inches, distance, swept circle / segment vs rect, overlap, turn order |
-//! | `judge.rs`   | rules R1–R10 as a pure function of a loaded `World` (judge, drag and LOS previews) |
+//! | `judge.rs`   | rules R1–R10 as a pure function of a loaded `World` (judge, drag and LOS previews), on `crate::rules` |
 //! | `state.rs`   | board setup, seating, ending activations, reset |
 //! | `pointer.rs` | `on_pointer`: drag preview and drop-to-commit, the Attack tool |
 //! | `actions.rs` | `on_invoke` and `summarize` |
@@ -17,7 +16,6 @@ pub mod actions;
 pub mod judge;
 pub mod pointer;
 pub mod project;
-pub mod rules;
 pub mod state;
 pub mod tables;
 pub mod ui;
@@ -27,9 +25,10 @@ use spacetimedb::{ConnectionId, ReducerContext};
 use crate::engine::ruleset::Ruleset;
 use crate::engine::tables::{Game, Player};
 use crate::engine::types::*;
+use crate::rules::Scale;
 
 /// Board units per inch.
-pub const SCALE: f32 = 10.0;
+pub const SCALE: Scale = Scale::new(10.0);
 
 pub const MOVE_ACTION: &str = "testbed.move";
 pub const ATTACK_ACTION: &str = "testbed.attack";

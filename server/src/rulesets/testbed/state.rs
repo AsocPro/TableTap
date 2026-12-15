@@ -5,12 +5,12 @@ use spacetimedb::{ConnectionId, Identity, ReducerContext, Table};
 
 use super::judge::default_settings;
 use super::project;
-use super::rules::{advance_turn, opening_seat, TurnAdvance};
 use super::tables::*;
 use super::ui;
 use crate::engine::log::log;
 use crate::engine::tables::{Game, Player};
 use crate::engine::types::LogKind;
+use crate::rules::turns::{advance_turn, opening_seat, TurnAdvance};
 
 /// Seats in a game.
 pub const SEATS: u8 = 2;

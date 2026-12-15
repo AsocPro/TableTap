@@ -5,11 +5,12 @@
 use serde::{Deserialize, Serialize};
 use spacetimedb::{Identity, ReducerContext};
 
-use super::rules::{self, pt, Pt, Rect};
 use super::tables::*;
 use super::{ATTACK_ACTION, END_ACTION, MOVE_ACTION, SCALE};
 use crate::engine::tables::Game;
 use crate::engine::types::{Proposal, Verdict};
+use crate::rules::terrain::{check_leg, los_blocker, Base, Obstacle, Shape, TerrainProps};
+use crate::rules::{fmt_inches, fmt_limit, pt, Pt, Rect};
 
 /// `testbed.move` args.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -72,14 +73,26 @@ pub fn centre(u: &TestbedUnit) -> Pt {
     pt(u.x, u.y)
 }
 
-pub fn rect(t: &TestbedTerrain) -> Rect {
-    Rect { x: t.x, y: t.y, w: t.w, h: t.h }
+/// Testbed terrain rows as library obstacles (axis-aligned rects with the `core.*` columns).
+impl Obstacle for TestbedTerrain {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn shape(&self) -> Shape {
+        Shape::Rect(Rect::new(self.x, self.y, self.w, self.h))
+    }
+    fn props(&self) -> TerrainProps {
+        TerrainProps { blocks_movement: self.blocks_movement, blocks_los: self.blocks_los, difficult: false }
+    }
 }
 
 /// A move's length in inches from the unit's current centre.
 pub fn move_inches(u: &TestbedUnit, to: Pt) -> f32 {
-    rules::to_inches(rules::distance(centre(u), to), SCALE)
+    SCALE.inches_between(centre(u), to)
 }
+
+/// What the R6 reason calls the board edge.
+const BOARD_EDGE: &str = "the board edge";
 
 /// What a proposal asks for, parsed. `Other` covers actions with no rules (tool, settings,
 /// reset) and malformed args (which `on_invoke` rejects).
@@ -134,21 +147,13 @@ pub fn judge_move(w: &World, actor: Identity, u: &TestbedUnit, to: Pt) -> Verdic
     let d = move_inches(u, to);
     let max = w.settings.move_in;
     if d > 2.0 * max {
-        return Verdict::Deny(format!("Too far: {} (max {})", rules::fmt_inches(d), rules::fmt_limit(2.0 * max))); // R5
+        return Verdict::Deny(format!("Too far: {} (max {})", fmt_inches(d), fmt_limit(2.0 * max))); // R5
     }
     // R6: the swept path against blocking terrain, then the destination.
-    if let Some(t) = w
-        .terrain
-        .iter()
-        .find(|t| t.blocks_movement && rules::swept_circle_hits_rect(centre(u), to, u.radius, rect(t)))
-    {
-        return Verdict::Deny(format!("Path blocked by {}", t.name));
-    }
-    if let Some(other) = w.units.iter().find(|o| o.id != u.id && rules::circles_overlap(to, u.radius, centre(o), o.radius)) {
-        return Verdict::Deny(format!("Path blocked by {}", other.name));
-    }
-    if !rules::circle_on_board(to, u.radius, w.board_w, w.board_h) {
-        return Verdict::Deny("Path blocked by the board edge".to_string());
+    let others: Vec<Base> =
+        w.units.iter().filter(|o| o.id != u.id).map(|o| Base { name: &o.name, centre: centre(o), radius: o.radius }).collect();
+    if let Err(b) = check_leg(&w.terrain, &others, (w.board_w, w.board_h), centre(u), to, u.radius) {
+        return Verdict::Deny(format!("Path blocked by {}", b.name(BOARD_EDGE)));
     }
     if d > max {
         return Verdict::Warn(format!("Rush: {} can't attack this activation", u.name)); // R4
@@ -167,11 +172,11 @@ pub fn judge_attack(w: &World, actor: Identity, a: &TestbedUnit, t: &TestbedUnit
     if t.owner == a.owner || t.id == a.id {
         return Verdict::Deny("Can't attack your own unit".to_string()); // R10
     }
-    let d = rules::to_inches(rules::distance(centre(a), centre(t)), SCALE);
+    let d = SCALE.inches_between(centre(a), centre(t));
     if d > w.settings.range_in {
-        return Verdict::Deny(format!("Out of range: {} (max {})", rules::fmt_inches(d), rules::fmt_limit(w.settings.range_in))); // R8
+        return Verdict::Deny(format!("Out of range: {} (max {})", fmt_inches(d), fmt_limit(w.settings.range_in))); // R8
     }
-    if let Some(block) = w.terrain.iter().find(|x| x.blocks_los && rules::segment_hits_rect(centre(a), centre(t), rect(x))) {
+    if let Some(block) = los_blocker(&w.terrain, centre(a), centre(t)) {
         return Verdict::Deny(format!("No line of sight ({})", block.name)); // R9
     }
     Verdict::Allow
