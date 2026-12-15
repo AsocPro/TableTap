@@ -35,6 +35,6 @@ pub use measure::{fmt_inches, fmt_limit, polyline_length, Scale};
 #[allow(unused_imports)]
 pub use movement::{clamp_move, Allowance, Band, Clamped, LegCheck, Stop};
 #[allow(unused_imports)]
-pub use terrain::{check_leg, los_blocker, path_blocker, Base, Blocked, Obstacle, Shape, Terrain, TerrainProps};
+pub use terrain::{check_leg, first_contact, los_blocker, path_blocker, Base, Blocked, Contact, Obstacle, Shape, Terrain, TerrainProps};
 #[allow(unused_imports)]
 pub use turns::{advance_turn, opening_seat, TurnAdvance};
