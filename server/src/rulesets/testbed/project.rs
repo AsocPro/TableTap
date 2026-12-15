@@ -31,9 +31,12 @@ pub const ALLOW_COLOR: &str = "#2ecc71";
 pub const WARN_COLOR: &str = "#f39c12";
 pub const DENY_COLOR: &str = "#e74c3c";
 const ACTIVE_RING: &str = "#ffffff";
+const ACTIVE_OUTLINE: &str = "#222222";
 const ATTACKER_RING: &str = "#8e44ad";
 const RANGE_RING: &str = "#34495e";
 const LABEL_SIZE: f32 = 11.0;
+/// Unit labels are smaller so `A1 3` fits inside a 12-unit-radius base.
+const UNIT_LABEL_SIZE: f32 = 9.0;
 
 pub fn verdict_color(v: &Verdict) -> &'static str {
     match v {
@@ -69,10 +72,26 @@ fn layer(ctx: &ReducerContext, game_id: u64, key: &str) -> u64 {
 // Shape builders
 // ---------------------------------------------------------------------------
 
+/// Estimated width of `text` (Text shapes have no alignment or measuring; see RULESET_GUIDE §5).
+fn text_width(text: &str, size: f32) -> f32 {
+    0.55 * size * text.chars().count() as f32
+}
+
 /// Text whose left baseline is placed so the text is roughly centred on (x, y).
 fn centred_text(text: &str, x: f32, y: f32, size: f32, fill: &str) -> ShapeSpec {
-    let width = 0.55 * size * text.chars().count() as f32;
+    let width = text_width(text, size);
     text_at(text, x - width / 2.0, y + size * 0.35, size, fill)
+}
+
+/// Text beside a circle (centre `c`, radius `r`) at baseline `y`: to the right, or to the left
+/// when it would run off the board's right edge.
+fn text_beside(text: &str, c: Pt, r: f32, y: f32, size: f32, fill: &str, board_w: f32) -> ShapeSpec {
+    let width = text_width(text, size);
+    let mut x = c.x + r + 4.0;
+    if x + width > board_w - 2.0 {
+        x = (c.x - r - 4.0 - width).max(2.0);
+    }
+    text_at(text, x, y, size, fill)
 }
 
 fn text_at(text: &str, x: f32, y: f32, size: f32, fill: &str) -> ShapeSpec {
@@ -131,8 +150,10 @@ pub fn project_unit(ctx: &ReducerContext, u: &TestbedUnit, active: bool) -> Resu
     body.stroke_width = 1.5;
     body.opacity = if u.activated { 0.45 } else { 1.0 };
     body.hittable = true;
-    let mut specs = vec![body, centred_text(&format!("{} {}", u.name, u.wounds_left), c.x, c.y, LABEL_SIZE, "#000000")];
+    let mut specs = vec![body, centred_text(&format!("{} {}", u.name, u.wounds_left), c.x, c.y, UNIT_LABEL_SIZE, "#000000")];
     if active {
+        // White ring with a thin dark edge, so it shows on a light board too
+        specs.push(ring(c, u.radius + 4.0, ACTIVE_OUTLINE, 5.0, 1.0));
         specs.push(ring(c, u.radius + 4.0, ACTIVE_RING, 3.0, 1.0));
     }
     scene::set_entity_shapes(ctx, u.game_id, l, u.id, specs)
@@ -179,7 +200,7 @@ pub fn show_drag_preview(ctx: &ReducerContext, viewer: Identity, w: &World, u: &
     ];
     let reason = verdict_text(v);
     if !reason.is_empty() {
-        specs.push(text_at(reason, to.x + u.radius + 4.0, to.y + 4.0, LABEL_SIZE + 1.0, color));
+        specs.push(text_beside(reason, to, u.radius, to.y + 4.0, LABEL_SIZE + 1.0, color, w.board_w));
     }
     scene::ui_set_entity_shapes(ctx, u.game_id, viewer, l, u.id, specs)
 }
@@ -197,6 +218,7 @@ pub fn show_attack_preview(
     viewer: Identity,
     attacker: &TestbedUnit,
     target: Option<(&TestbedUnit, &Verdict)>,
+    board_w: f32,
 ) -> Result<(), String> {
     let l = layer(ctx, attacker.game_id, UI);
     let a = centre(attacker);
@@ -208,7 +230,7 @@ pub fn show_attack_preview(
         let inches = rules::fmt_inches(rules::to_inches(rules::distance(a, b), SCALE));
         let reason = verdict_text(v);
         let label = if reason.is_empty() { inches } else { format!("{} {}", inches, reason) };
-        specs.push(text_at(&label, b.x + t.radius + 4.0, b.y - t.radius, LABEL_SIZE + 1.0, color));
+        specs.push(text_beside(&label, b, t.radius, b.y - t.radius, LABEL_SIZE + 1.0, color, board_w));
     }
     scene::ui_set_entity_shapes(ctx, attacker.game_id, viewer, l, ATTACK_ENTITY, specs)
 }
@@ -253,7 +275,7 @@ pub fn rebuild(ctx: &ReducerContext, game: &Game) -> Result<(), String> {
     attackers.sort_by_key(|a| a.unit_id);
     for a in attackers {
         if let Some(u) = w.unit(a.unit_id) {
-            show_attack_preview(ctx, a.identity, u, None)?;
+            show_attack_preview(ctx, a.identity, u, None, w.board_w)?;
         }
     }
     Ok(())
