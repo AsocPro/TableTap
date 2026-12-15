@@ -134,7 +134,7 @@ Nothing here blocks new feature work.
 - No reducer runs `rebuild_scene`/`rebuild_ui` on demand; Testbed's acceptance check 7 reaches them through the owner's `testbed.reset`. An owner-only `rebuild_game(game_id)` would make idempotency checkable for every ruleset.
 - `ui_shape` is keyed by viewer identity. Two tabs of one identity share previews, and `on_release` of one tab deletes the other tab's preview of the same entity. Keying previews by connection would need a column (append with `#[default]`) and a `my_ui_shape` filter change.
 - `join_game` on an existing player (rename/recolor) calls no ruleset hook, so Testbed unit colours update only on the next `on_join` (leave + rejoin).
-- Text widgets collapse newlines (Testbed uses one Text widget per rule line); Text shapes have no alignment (labels are centred by an estimated width); strokes cannot be dashed.
+- ~~Text widgets collapse newlines; Text shapes have no alignment; strokes cannot be dashed.~~ Done on `ui-polish`: `align`/`baseline`/`stroke_dash` shape columns (STEP4 addendum), multiline + collapsible Text widgets (STEP5 addendum). Text shapes still cannot be measured.
 - `init` seeds games only on a fresh database: upgraded databases get the Testbed ruleset (via `ruleset_info`) but no Game 3.
 
 ### 21. Testbed details to revisit
@@ -146,7 +146,16 @@ Nothing here blocks new feature work.
 ## Client follow-ups from the Testbed browser gate
 
 ### 22. Testbed in the browser (docs/rulesets/TESTBED.md "Client / E2E notes")
-- Text shapes have no alignment or measuring, so Testbed places labels by an estimated width (centred unit labels, labels flipped to stay on the board). A `Text` alignment column (append with `#[default]`), or measuring on the client, would make labels exact for every ruleset. A flipped label can overlap terrain.
-- The override banner is inserted above the board, so the board moves down while a banner shows (and back when it goes). An overlay or a fixed-height banner area would keep the board still under a drag.
-- The Game panel is tall (one Text widget per rule line); on a phone End activation is below the fold. A collapsible section or a multi-line Text widget (FOLLOWUPS #20) would shorten it.
+- ~~Text alignment / estimated label widths~~ Done (`ui-polish`): Testbed uses `align`/`baseline`; reason and LOS labels pick their side by board half (Right-aligned in the right half), no width estimate. **Still open:** nothing measures text, so a label can still overlap terrain or another unit (e.g. the out-of-range label over Crates). Measuring would need a client → server channel or a server font-metrics table; not planned.
+- ~~The override banner pushes the board down~~ Done (`ui-polish`): banners overlay the top of the board viewport. They now cover the top strip of the viewport while shown (at fit zoom that is the margin above the board; zoomed in, they can hide part of the board until dismissed).
+- ~~The Game panel is tall~~ Done (`ui-polish`): the rules are one collapsible section; End activation is visible on a 390×844 phone.
 - Not exercised in the browser: Assisted mode, Cancel mid-drag (pointercancel / blur), two tabs of one identity, a spectator trying to act.
+
+## From `ui-polish`
+
+### 23. UI polish details to revisit
+- The `ui-polish` publish appends three columns to `scene_shape`, `ui_shape` and `snapshot_shape`, which disconnects connected clients (they reconnect automatically). Only fresh in-memory `make dev` databases were tested; the upgrade over persisted data was not run.
+- A labelled Text widget is always a collapsible section and always starts closed; there is no way to ask for it open by default (would need a column or a convention). Open/closed is per-element client state, so a panel rebuild (new widget ids, e.g. Testbed settings change or reset) closes it again.
+- `stroke_dash` is one number (dash = gap). Patterns (`[6, 2]`, dot-dash) would need another column.
+- `Left` maps to canvas `left`, not the canvas default `start`; identical for the LTR page, but an RTL page would differ from step 4.
+

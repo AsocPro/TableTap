@@ -86,12 +86,19 @@ Fixed in the client (Testbed browser gate):
 
 - **Pointer moves after Leave game.** A move coalesced into an animation frame was still sent after the input listeners were removed, so it raced `leave_game` and the disconnect ("Connection lost before the call was acknowledged" console warning). `input.ts` now drops sends once disposed. Not caused by the ruleset; any game hit it.
 
+Fixed in the engine and client (branch `ui-polish`):
+
+- **Text alignment.** `scene_shape`/`ui_shape`/`snapshot_shape` gained `align` (`TextAlign`) and `baseline` (`TextBaseline`), so labels are centred or right-aligned exactly instead of by an estimated width (STEP4 addendum). Testbed uses them for every label.
+- **Dashed strokes.** `stroke_dash: f32` on the same tables (0 = solid). Testbed's range rings are dashed.
+- **Multiline and collapsible Text widgets.** `\n` is a line break; a Text widget with a `label` is a collapsible section (`WidgetSpec::section`, STEP5 addendum). Testbed's rules are one section.
+- **Override banners no longer move the board** (client layout: they overlay the board viewport).
+
 Open (FOLLOWUPS.md #20):
 
 - No way to call `rebuild_scene`/`rebuild_ui` on demand (no reducer); Testbed reaches them through `testbed.reset`.
 - `ui_shape` is keyed by viewer identity, not connection, so two tabs of one identity share previews; `on_release` of one tab can delete the other tab's preview.
 - `join_game` on an existing player (rename/recolor) calls no ruleset hook, so pieces coloured by the player go stale until the next `on_join`.
-- Text widgets render one line (newlines collapse); Text shapes have no alignment or measuring, so centred labels and labels kept on the board are placed by an estimated width (`0.55 × size` per character); strokes cannot be dashed (range rings).
+- Text shapes still have no measuring: a ruleset cannot know a label's width, so it cannot avoid overlaps (Testbed keeps labels on the board by choosing the side by board half, not by width).
 - Seeded games are created only by `init`, so an upgraded database never gets a new seeded game.
 
 ## 6. Candidates for a shared rules kit
@@ -106,4 +113,4 @@ From `server/src/rulesets/testbed/rules.rs` (plain `f32`, `Pt` and `Rect`; no ta
 - LOS: `segment_hits_rect` (Liang–Barsky).
 - Bases and board: `circles_overlap`, `circle_on_board`, `clamp_circle_to_board`, `clamp_to_board`.
 - Turn order: `advance_turn` → `TurnAdvance::{Pass, Stay, NewRound}`, `opening_seat` (alternating activations; any number of seats).
-- Range rings are drawn by `testbed/project.rs::show_drag_preview`; the drawing helpers there (`ring`, `line`, `centred_text`) are candidates for a shared preview kit once a second ruleset draws the same feedback.
+- Range rings are drawn by `testbed/project.rs::show_drag_preview`; the drawing helpers there (`ring`, `line`, `centred_text`, `text_beside`) are candidates for a shared preview kit once a second ruleset draws the same feedback.

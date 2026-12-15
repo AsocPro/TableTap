@@ -62,9 +62,8 @@ pub fn rebuild(ctx: &ReducerContext, game: &Game) -> Result<(), String> {
     clear_panels(ctx, game.id);
     let g = add_panel(ctx, game.id, GAME_PANEL, "Game", 10, Audience::All, None)?;
     add_widget(ctx, g, TURN_TEXT_ORDER, WidgetSpec::text(&turn_text(ctx, game, None)))?;
-    for (i, line) in RULE_LINES.iter().enumerate() {
-        add_widget(ctx, g, 20 + i as i32, WidgetSpec::text(line))?;
-    }
+    // One collapsible Text widget, so End activation stays in view on a phone
+    add_widget(ctx, g, 20, WidgetSpec::section("Rules (R1–R10)", &RULE_LINES.join("\n")))?;
     add_widget(
         ctx,
         g,

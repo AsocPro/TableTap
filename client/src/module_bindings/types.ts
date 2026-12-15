@@ -296,6 +296,13 @@ export const SceneShape = __t.object("SceneShape", {
   font: __t.string(),
   entity: __t.u64(),
   hittable: __t.bool(),
+  get align() {
+    return TextAlign;
+  },
+  get baseline() {
+    return TextBaseline;
+  },
+  strokeDash: __t.f32(),
 });
 export type SceneShape = __Infer<typeof SceneShape>;
 
@@ -352,6 +359,13 @@ export const SnapshotShape = __t.object("SnapshotShape", {
   font: __t.string(),
   entity: __t.u64(),
   hittable: __t.bool(),
+  get align() {
+    return TextAlign;
+  },
+  get baseline() {
+    return TextBaseline;
+  },
+  strokeDash: __t.f32(),
 });
 export type SnapshotShape = __Infer<typeof SnapshotShape>;
 
@@ -447,6 +461,23 @@ export const TestbedUnit = __t.object("TestbedUnit", {
 });
 export type TestbedUnit = __Infer<typeof TestbedUnit>;
 
+// The tagged union or sum type for the algebraic type `TextAlign`.
+export const TextAlign = __t.enum("TextAlign", {
+  Left: __t.unit(),
+  Center: __t.unit(),
+  Right: __t.unit(),
+});
+export type TextAlign = __Infer<typeof TextAlign>;
+
+// The tagged union or sum type for the algebraic type `TextBaseline`.
+export const TextBaseline = __t.enum("TextBaseline", {
+  Alphabetic: __t.unit(),
+  Top: __t.unit(),
+  Middle: __t.unit(),
+  Bottom: __t.unit(),
+});
+export type TextBaseline = __Infer<typeof TextBaseline>;
+
 export const UiShape = __t.object("UiShape", {
   id: __t.u64(),
   gameId: __t.u64(),
@@ -473,6 +504,13 @@ export const UiShape = __t.object("UiShape", {
   font: __t.string(),
   entity: __t.u64(),
   hittable: __t.bool(),
+  get align() {
+    return TextAlign;
+  },
+  get baseline() {
+    return TextBaseline;
+  },
+  strokeDash: __t.f32(),
 });
 export type UiShape = __Infer<typeof UiShape>;
 

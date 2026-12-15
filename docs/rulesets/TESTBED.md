@@ -112,15 +112,15 @@ A move doesn't end the activation, so a unit can move and then attack. An attack
 
 | Layer key | z | Contents |
 |---|---|---|
-| `terrain` | 10 | Terrain rects, with a name label |
-| `units` | 30 | Per unit: a hittable circle (fill = owner colour; opacity 0.45 if `activated`), a text label `A1 3` (name and wounds left), and a white ring if it is the `active_unit` |
-| `ui` | 100 | `ui_shape` only: drag ghost, ruler, range rings, attacker ring, LOS line |
+| `terrain` | 10 | Terrain rects, with a name label (centred at the top edge: `Center`/`Top`) |
+| `units` | 30 | Per unit: a hittable circle (fill = owner colour; opacity 0.45 if `activated`), a text label `A1 3` (name and wounds left, `Center`/`Middle` on the centre), and a white ring if it is the `active_unit` |
+| `ui` | 100 | `ui_shape` only: drag ghost, ruler (label centred over its midpoint), dashed range rings, attacker ring, LOS line; reason/LOS labels beside the circle, `Left`-aligned to its right in the left half of the board and `Right`-aligned to its left in the right half |
 
 ## UI (`ui.rs`)
 
 - **Panel "Game"** (`Audience::All`):
   - Text `Round 2 · Turn: <player name> (seat A)`;
-  - Text listing the rules in one line each;
+  - a collapsible Text section "Rules (R1–R10)" (`WidgetSpec::section`), one rule per line, closed at first;
   - Toggle "Attack" (tool `attack`);
   - Button "End activation" (Primary).
 - **Panel "Settings"** (`Audience::Owner`):
@@ -174,7 +174,7 @@ Built on branch `testbed` (`server/src/rulesets/testbed/`). Where the spec was a
 10. **Summaries of widget actions.** `invoke` used to use the widget label as the proposal summary. A new trait hook `Ruleset::summarize` (default `None` = label) lets Testbed produce "End A1's activation", "Settings: move 6\", range 24\", quality 4+, attacks 2, wounds 3" and "Reset the game".
 11. **Settings.** Lowering `wounds` clamps every unit's `wounds_left`; raising it does not heal. A settings change rebuilds the UI (the form's defaults show the current values). The owner check is repeated in `on_invoke` (widget audience already enforces it).
 12. **Turn line in place.** The turn text is updated with the new generic `engine::ui::set_widget_text` (same widget id) after every activation, join and leave; panels are rebuilt only on settings change and reset. A player who leaves shows as "(away)".
-13. **Rules text:** one Text widget per rule line, because the client's Text widget collapses newlines.
+13. **Rules text:** ~~one Text widget per rule line~~ one collapsible Text section with one rule per line (`ui-polish`: Text widgets render `\n`, a labelled Text is a `<details>`; STEP5 addendum).
 14. **Drop failure.** If `on_invoke` fails after a drop passed the gate, the error is logged as a Warning instead of returned: an `Err` would roll back the whole `pointer` call, including the drag release, and the ghost would keep following the cursor.
 15. **Off mode.** On commit the centre is clamped so the whole base stays on the board (the preview only clamps the centre to the board).
 16. **LOS** is the segment between centres, so a unit standing inside a ruin can neither see nor be seen across it (the segment starts inside the rect).
@@ -213,3 +213,11 @@ Browser gate on branch `testbed`: `make dev DB_PORT=13000 CLIENT_PORT=18080`, he
 **Left as is:** label placement is still estimated (`0.55 × size` per character); a flipped label can overlap terrain; range rings are plain circles; the Game panel is tall (on mobile End activation is below the fold, reachable by scrolling); the override banner pushes the board down while it shows.
 
 **Not covered in the browser:** Assisted mode, Cancel (pointercancel/blur) mid-drag, two tabs of one identity, spectators acting, a unit being destroyed (server gate check 6 covers it).
+
+### UI polish (branch `ui-polish`)
+
+Generic features closed the gaps listed under "Left as is" above: Text shapes gained `align`/`baseline` and strokes `stroke_dash` (STEP4 addendum); Text widgets render line breaks and a labelled Text is a collapsible section (STEP5 addendum); override banners overlay the board. Testbed now centres unit labels, terrain names and the ruler text exactly, puts reason/LOS labels on the board-centre side of the circle (by board half, no width estimate), dashes the range rings, and shows the rules as one closed section (End activation is visible on a 390×844 phone without scrolling).
+
+Same browser gate, updated: **105/105 passed, no console errors or warnings.** New or changed checks: unit labels drawn with `textAlign` `center` / `textBaseline` `middle` at the unit centre (both browsers), terrain names `center`/`top`, ruler `center`/`middle` at the ruler midpoint, the Rush reason `left`/`middle` at x = ghost + r + 4, the out-of-range LOS label next to the right edge `right`-aligned at x = target − r − 4 and fully on the board; range rings stroked with line dash `4,4`, ruler and ghost solid; the rules are one closed `<details>` "Rules (R1–R10)" whose body has 10 lines (`white-space: pre-line`, ≥ 10 rendered lines when opened); the Game panel has 4 widgets; while a Draft banner shows the board's bounding box is unchanged, the banner sits at the top of `.board-area` (absolute), its button is the element under its own centre, and the board below the banner still receives pointer input (the cursor row follows to (300, 300)); on mobile End activation is visible without scrolling, an R1 Draft banner fits the width with hittable buttons without moving the board, and Dismiss works. Game 1 (None): draw calls are identical before and after (apart from `textAlign` reading `left` instead of the equivalent default `start`) and the fit-zoom screenshot has 0 differing pixels.
+
+Still open: labels are not measured, so a label can overlap terrain (e.g. an out-of-range label over Crates); see FOLLOWUPS #22.

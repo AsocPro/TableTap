@@ -5,7 +5,7 @@
 
 use spacetimedb::{ConnectionId, Identity, Timestamp};
 
-use super::types::{Audience, EnforcementMode, LogKind, OverrideStatus, Point2, RulesetKind, ShapeKind, WidgetKind, WidgetStyle};
+use super::types::{Audience, EnforcementMode, LogKind, OverrideStatus, Point2, RulesetKind, ShapeKind, TextAlign, TextBaseline, WidgetKind, WidgetStyle};
 use crate::rulesets::none::tables::GameState;
 
 /// Retired (step 5 phase C): the step-2..4 event log. Private and no longer written; the game log
@@ -214,6 +214,15 @@ pub struct SceneShape {
     pub entity: u64,
     /// Whether hit testing and hover consider this shape.
     pub hittable: bool,
+    /// Text only: horizontal alignment at the origin (appended after step 4).
+    #[default(TextAlign::Left)]
+    pub align: TextAlign,
+    /// Text only: vertical anchor at the origin (appended after step 4).
+    #[default(TextBaseline::Alphabetic)]
+    pub baseline: TextBaseline,
+    /// Dash length (and equal gap) of the stroke in local units; 0 = solid (appended after step 4).
+    #[default(0.0)]
+    pub stroke_dash: f32,
 }
 
 /// Per-viewer feedback shapes (drag boxes, previews). Private; clients read their own rows
@@ -246,6 +255,12 @@ pub struct UiShape {
     pub font: String,
     pub entity: u64,
     pub hittable: bool,
+    #[default(TextAlign::Left)]
+    pub align: TextAlign,
+    #[default(TextBaseline::Alphabetic)]
+    pub baseline: TextBaseline,
+    #[default(0.0)]
+    pub stroke_dash: f32,
 }
 
 /// A saved copy of a game's `scene_shape` rows (history replay). At most 100 per game.
@@ -289,6 +304,12 @@ pub struct SnapshotShape {
     pub font: String,
     pub entity: u64,
     pub hittable: bool,
+    #[default(TextAlign::Left)]
+    pub align: TextAlign,
+    #[default(TextBaseline::Alphabetic)]
+    pub baseline: TextBaseline,
+    #[default(0.0)]
+    pub stroke_dash: f32,
 }
 
 // ---------------------------------------------------------------------------

@@ -78,8 +78,14 @@ impl WidgetSpec {
     pub fn form(label: &str, action_id: &str, fields: Value) -> Self {
         WidgetSpec { fields_json: fields.to_string(), ..Self::new(WidgetKind::Form, label, action_id) }
     }
+    /// A Text widget. `\n` in `text` is a line break on the client.
     pub fn text(text: &str) -> Self {
         WidgetSpec { text: text.to_string(), ..Self::new(WidgetKind::Text, "", "") }
+    }
+    /// A Text widget with a label: the client shows it as a collapsible section, closed at first,
+    /// whose summary is `label` and whose body is `text` (STEP5 contract, addendum).
+    pub fn section(label: &str, text: &str) -> Self {
+        WidgetSpec { text: text.to_string(), ..Self::new(WidgetKind::Text, label, "") }
     }
     pub fn style(self, style: WidgetStyle) -> Self {
         WidgetSpec { style, ..self }
