@@ -101,8 +101,8 @@ export class BoardView {
         this.applyZoom(clamp(newZoom));
 
         const after = this.board.getBoundingClientRect();
-        this.viewport.scrollLeft -= (after.left + boardX * this.zoom) - targetX;
-        this.viewport.scrollTop -= (after.top + boardY * this.zoom) - targetY;
+        this.viewport.scrollLeft += (after.left + boardX * this.zoom) - targetX;
+        this.viewport.scrollTop += (after.top + boardY * this.zoom) - targetY;
     }
 
     private applyZoom(zoom: number) {
