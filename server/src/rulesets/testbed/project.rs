@@ -15,7 +15,7 @@ use super::tables::*;
 use super::SCALE;
 use crate::engine::scene::{self, ShapeSpec};
 use crate::engine::tables::Game;
-use crate::engine::types::{Point2, ShapeKind, Verdict};
+use crate::engine::types::{Point2, ShapeKind, TextAlign, TextBaseline, Verdict};
 
 pub const TERRAIN: &str = "terrain";
 pub const UNITS: &str = "units";
@@ -34,6 +34,8 @@ const ACTIVE_RING: &str = "#ffffff";
 const ACTIVE_OUTLINE: &str = "#222222";
 const ATTACKER_RING: &str = "#8e44ad";
 const RANGE_RING: &str = "#34495e";
+/// Dash (and gap) of the range rings, in board units.
+const RANGE_DASH: f32 = 4.0;
 const LABEL_SIZE: f32 = 11.0;
 /// Unit labels are smaller so `A1 3` fits inside a 12-unit-radius base.
 const UNIT_LABEL_SIZE: f32 = 9.0;
@@ -72,26 +74,24 @@ fn layer(ctx: &ReducerContext, game_id: u64, key: &str) -> u64 {
 // Shape builders
 // ---------------------------------------------------------------------------
 
-/// Estimated width of `text` (Text shapes have no alignment or measuring; see RULESET_GUIDE §5).
-fn text_width(text: &str, size: f32) -> f32 {
-    0.55 * size * text.chars().count() as f32
-}
-
-/// Text whose left baseline is placed so the text is roughly centred on (x, y).
+/// Text centred on (x, y), horizontally and vertically.
 fn centred_text(text: &str, x: f32, y: f32, size: f32, fill: &str) -> ShapeSpec {
-    let width = text_width(text, size);
-    text_at(text, x - width / 2.0, y + size * 0.35, size, fill)
+    let mut s = text_at(text, x, y, size, fill);
+    s.align = TextAlign::Center;
+    s.baseline = TextBaseline::Middle;
+    s
 }
 
-/// Text beside a circle (centre `c`, radius `r`) at baseline `y`: to the right, or to the left
-/// when it would run off the board's right edge.
+/// Text beside a circle (centre `c`, radius `r`), vertically centred on `y`: to the right of the
+/// circle, or, when the circle is in the right half of the board, right-aligned to its left, so
+/// the text runs towards the middle of the board and stays on it without measuring.
 fn text_beside(text: &str, c: Pt, r: f32, y: f32, size: f32, fill: &str, board_w: f32) -> ShapeSpec {
-    let width = text_width(text, size);
-    let mut x = c.x + r + 4.0;
-    if x + width > board_w - 2.0 {
-        x = (c.x - r - 4.0 - width).max(2.0);
-    }
-    text_at(text, x, y, size, fill)
+    let right_half = c.x > board_w / 2.0;
+    let x = if right_half { c.x - r - 4.0 } else { c.x + r + 4.0 };
+    let mut s = text_at(text, x, y, size, fill);
+    s.align = if right_half { TextAlign::Right } else { TextAlign::Left };
+    s.baseline = TextBaseline::Middle;
+    s
 }
 
 fn text_at(text: &str, x: f32, y: f32, size: f32, fill: &str) -> ShapeSpec {
@@ -135,7 +135,10 @@ pub fn project_terrain(ctx: &ReducerContext, t: &TestbedTerrain) -> Result<(), S
         body.stroke = "#222222".to_string();
         body.stroke_width = 2.0;
     }
-    let label = text_at(&t.name, t.x + 3.0, t.y + LABEL_SIZE + 1.0, LABEL_SIZE, "#000000");
+    // Name centred at the top edge, inside the rect (it may spill sideways off narrow walls)
+    let mut label = text_at(&t.name, t.x + t.w / 2.0, t.y + 2.0, LABEL_SIZE, "#000000");
+    label.align = TextAlign::Center;
+    label.baseline = TextBaseline::Top;
     scene::set_entity_shapes(ctx, t.game_id, l, t.id, vec![body, label])
 }
 
@@ -191,16 +194,20 @@ pub fn show_drag_preview(ctx: &ReducerContext, viewer: Identity, w: &World, u: &
     let mut ghost = ring(to, u.radius, color, 2.0, 0.6);
     ghost.fill = color.to_string();
     let mid = Pt { x: (from.x + to.x) / 2.0, y: (from.y + to.y) / 2.0 };
+    let mut move_ring = ring(from, move_r, RANGE_RING, 1.5, 0.6);
+    move_ring.stroke_dash = RANGE_DASH;
+    let mut rush_ring = ring(from, 2.0 * move_r, RANGE_RING, 1.0, 0.35);
+    rush_ring.stroke_dash = RANGE_DASH;
     let mut specs = vec![
-        ring(from, move_r, RANGE_RING, 1.5, 0.6),
-        ring(from, 2.0 * move_r, RANGE_RING, 1.0, 0.35),
+        move_ring,
+        rush_ring,
         line(from, to, color, 2.0),
         ghost,
         centred_text(&rules::fmt_inches(judge::move_inches(u, to)), mid.x, mid.y - 10.0, LABEL_SIZE + 1.0, color),
     ];
     let reason = verdict_text(v);
     if !reason.is_empty() {
-        specs.push(text_beside(reason, to, u.radius, to.y + 4.0, LABEL_SIZE + 1.0, color, w.board_w));
+        specs.push(text_beside(reason, to, u.radius, to.y, LABEL_SIZE + 1.0, color, w.board_w));
     }
     scene::ui_set_entity_shapes(ctx, u.game_id, viewer, l, u.id, specs)
 }
