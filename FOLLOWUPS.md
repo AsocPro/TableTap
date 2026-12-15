@@ -165,6 +165,7 @@ Nothing here blocks new feature work.
 ### 24. Shared rules library and Testbed movement
 - **Difficult terrain** is only an extension point (`TerrainProps::difficult`, notes in `rules/movement.rs` and docs/RULES_LIBRARY.md). Implement when OPR phase 2 needs it (6" cap after crossing), with a `crosses_difficult` helper and tests.
 - **Partial LOS / cover** (several rays to a base, OPR's Cover rule) and edge-to-edge range are not in the library yet; Testbed still measures centre to centre.
+- **Clicking the preselected attacker clears it.** Turning the Attack tool on preselects the active unit, and a click on it keeps the old meaning (clear the choice), so a habitual "click my unit, then the target" now deselects. Possibly make a click on the attacker a no-op.
 - **Units don't block line of sight.** They block movement (R6, Strict clamp) since the units follow-up; LOS (R9) still sees through them. A later rule could add `blocks_los` bases (OPR: models don't block LOS, but other systems' do).
 - **R4/R5/R6-terrain/edge are unreachable from a Strict drag** (the clamp prevents them); they are exercised in Assisted and through overrides. If a future ruleset needs Strict to *deny* instead of clamp, make the clamp a per-ruleset choice.
 - **Rush button with no activation** is pending on `testbed_turn` and adopted by the next unit the active seat moves; in Off anyone's next move adopts it. A per-unit declaration UI (select a unit, then Rush) would need a selection concept Testbed doesn't have.

@@ -1,5 +1,5 @@
 //! Feedback shapes for previews (RULESET_GUIDE §3.7): verdict colours, range rings, rulers,
-//! ghosts and LOS lines. Builders only: each returns `engine::scene::ShapeSpec` values and writes
+//! ring labels, ghosts and LOS lines. Builders only: each returns `engine::scene::ShapeSpec` values and writes
 //! nothing; the ruleset's `project.rs` passes them to the `engine::scene` writers. Positions are
 //! board units; label text comes from the caller.
 
@@ -75,6 +75,31 @@ pub fn range_ring(c: Pt, radius: f32, stroke: &str, width: f32, opacity: f32, da
     s
 }
 
+/// A label for a ring of `radius` around `c`: centred just above its top when that fits on the
+/// board (`w`×`h`), else just below its bottom, else beside its right or left edge, else inside the
+/// ring at its top. `size` is the text height; the width is estimated (0.6 × size per character).
+pub fn ring_label(c: Pt, radius: f32, text: &str, size: f32, fill: &str, board: (f32, f32)) -> ShapeSpec {
+    const GAP: f32 = 2.0;
+    let (w, h) = board;
+    let half = 0.3 * size * text.chars().count() as f32;
+    let fits_x = c.x - half >= 0.0 && c.x + half <= w;
+    let (x, y, align, baseline) = if fits_x && c.y - radius - GAP - size >= 0.0 {
+        (c.x, c.y - radius - GAP, TextAlign::Center, TextBaseline::Bottom)
+    } else if fits_x && c.y + radius + GAP + size <= h {
+        (c.x, c.y + radius + GAP, TextAlign::Center, TextBaseline::Top)
+    } else if c.x + radius + GAP + 2.0 * half <= w {
+        (c.x + radius + GAP, c.y, TextAlign::Left, TextBaseline::Middle)
+    } else if c.x - radius - GAP - 2.0 * half >= 0.0 {
+        (c.x - radius - GAP, c.y, TextAlign::Right, TextBaseline::Middle)
+    } else {
+        (c.x, (c.y - radius + GAP).max(GAP), TextAlign::Center, TextBaseline::Top)
+    };
+    let mut s = text_at(text, x, y, size, fill);
+    s.align = align;
+    s.baseline = baseline;
+    s
+}
+
 /// A straight line from `a` to `b`.
 pub fn line(a: Pt, b: Pt, stroke: &str, width: f32) -> ShapeSpec {
     let mut s = ShapeSpec::new(ShapeKind::Line, a.x, a.y);
@@ -122,5 +147,12 @@ mod tests {
         assert_eq!((g.fill.as_str(), g.opacity), (DENY_COLOR, 0.6));
         let [_, label] = los_line(pt(0.0, 0.0), pt(540.0, 100.0), 12.0, "x", DENY_COLOR, 12.0, 600.0);
         assert_eq!((label.x, label.y, label.align), (524.0, 88.0, TextAlign::Right));
+        // Ring labels: top when it fits, else bottom, else beside.
+        let top = ring_label(pt(300.0, 200.0), 60.0, "6\"", 10.0, "#000", (600.0, 400.0));
+        assert_eq!((top.x, top.y, top.baseline), (300.0, 138.0, TextBaseline::Bottom));
+        let bottom = ring_label(pt(60.0, 100.0), 240.0, "range 24\"", 10.0, "#000", (600.0, 400.0));
+        assert_eq!((bottom.x, bottom.y, bottom.baseline), (60.0, 342.0, TextBaseline::Top));
+        let side = ring_label(pt(60.0, 200.0), 240.0, "range 24\"", 10.0, "#000", (600.0, 400.0));
+        assert_eq!((side.x, side.align), (302.0, TextAlign::Left));
     }
 }

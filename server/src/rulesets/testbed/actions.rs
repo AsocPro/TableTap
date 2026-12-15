@@ -3,7 +3,7 @@
 //! state (RULESET_GUIDE §3.6) and returns `Err` if they no longer hold.
 
 use serde::Deserialize;
-use spacetimedb::{ReducerContext, Table};
+use spacetimedb::{ConnectionId, ReducerContext, Table};
 
 use super::judge::{self, default_settings, leg_label, AttackArgs, MoveArgs, RushArgs, World};
 use super::state;
@@ -124,9 +124,13 @@ pub fn on_invoke(ctx: &ReducerContext, game: &Game, p: &Player, pr: &Proposal) -
             if args.tool != TOOL_ATTACK {
                 return Err(format!("Unknown tool {:?}", args.tool));
             }
-            set_tool(ctx, p, if p.tool == args.tool { "" } else { TOOL_ATTACK });
+            let on = p.tool != args.tool;
+            set_tool(ctx, p, if on { TOOL_ATTACK } else { "" });
             if let Some(conn) = ctx.connection_id() {
                 state::release_connection(ctx, game.id, conn);
+                if on {
+                    preselect_attacker(ctx, game, p, conn)?;
+                }
             }
             Ok(())
         }
@@ -176,6 +180,18 @@ pub fn on_invoke(ctx: &ReducerContext, game: &Game, p: &Player, pr: &Proposal) -
 /// `moved_in` it had when proposed (else the replay is stale). The destination is clamped so the
 /// base stays on the board (Off mode skips the board rule). The leg is added to `moved_in`, read
 /// from the stored row, and `rushed` is set once the total passes `move_in` (declared or not).
+/// Attack tool switched on: the caller's own `active_unit`, if any, becomes this connection's
+/// attacker at once (ring, range and targets shown). Clicks keep their meaning (another own unit
+/// re-picks; an enemy proposes the attack, judged as usual).
+fn preselect_attacker(ctx: &ReducerContext, game: &Game, p: &Player, conn: ConnectionId) -> Result<(), String> {
+    let w = World::load(ctx, game);
+    let Some(u) = w.turn.active_unit.and_then(|id| w.unit(id)).filter(|u| u.owner == p.identity) else {
+        return Ok(());
+    };
+    ctx.db.testbed_attacker().insert(TestbedAttacker { connection_id: conn, game_id: game.id, identity: p.identity, unit_id: u.id });
+    project::show_attack_preview(ctx, p.identity, &w, u, None)
+}
+
 fn apply_move(ctx: &ReducerContext, game: &Game, p: &Player, pr: &Proposal) -> Result<(), String> {
     let a: MoveArgs = serde_json::from_str(&pr.args_json).map_err(|e| bad_args(MOVE_ACTION, e))?;
     if ![a.from_x, a.from_y, a.to_x, a.to_y, a.used_in].iter().all(|v| v.is_finite()) {

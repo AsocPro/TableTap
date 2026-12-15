@@ -5,7 +5,7 @@
 //! |-----------|-----|------------|
 //! | `terrain` | 10  | `entity` = terrain id: a Rectangle (centre of the rect, fill, opacity), a name Text |
 //! | `units`   | 30  | `entity` = unit id: a hittable Circle (owner colour; opacity 0.45 once activated), a Text `A1 3`, a white ring while it is the `active_unit` |
-//! | `ui`      | 100 | `ui_shape` only: the drag preview (`entity` = unit id) and the attack preview (`entity` = `ATTACK_ENTITY`) |
+//! | `ui`      | 100 | `ui_shape` only: the drag preview (`entity` = unit id; labelled move rings) and the attack preview (`entity` = `ATTACK_ENTITY`: attacker ring, labelled range ring, legal-target rings, LOS line) |
 
 use spacetimedb::{Identity, ReducerContext};
 
@@ -15,8 +15,8 @@ use super::SCALE;
 use crate::engine::scene::{self, ShapeSpec};
 use crate::engine::tables::Game;
 use crate::engine::types::{ShapeKind, TextAlign, TextBaseline, Verdict};
-use crate::rules::preview::{centred_text, ghost, los_line, range_ring, ring, ruler, text_at, text_beside, verdict_color, verdict_reason};
-use crate::rules::{distance, fmt_inches, midpoint, Pt};
+use crate::rules::preview::{centred_text, ghost, los_line, range_ring, ring, ring_label, ruler, text_at, text_beside, verdict_color, verdict_reason, ALLOW_COLOR};
+use crate::rules::{distance, fmt_inches, fmt_limit, midpoint, Pt};
 
 pub const TERRAIN: &str = "terrain";
 pub const UNITS: &str = "units";
@@ -34,6 +34,11 @@ const ATTACKER_RING: &str = "#8e44ad";
 const RANGE_RING: &str = "#34495e";
 /// Dash (and gap) of the range rings, in board units.
 const RANGE_DASH: f32 = 4.0;
+/// The attack range ring (R8): orange, long dashes, so it never reads as a movement ring.
+const ATTACK_RANGE_RING: &str = "#e67e22";
+const ATTACK_RANGE_DASH: f32 = 12.0;
+/// Size of the ring labels (`move 6"`, `rush 12"`, `range 24"`).
+const RING_LABEL_SIZE: f32 = 10.0;
 const LABEL_SIZE: f32 = 11.0;
 /// Unit labels are smaller so `A1 3` fits inside a 12-unit-radius base.
 const UNIT_LABEL_SIZE: f32 = 9.0;
@@ -136,12 +141,19 @@ pub fn show_drag_preview(
     let allowance = judge::allowance(w, u);
     let mut specs = Vec::new();
     // With a declared rush the two are the same ring (2× Move left), drawn once.
+    // Labelled `move 6"` / `rush 12"` (what is left), so they don't read as the attack range.
     let (normal, max) = (allowance.remaining(), allowance.remaining_max());
+    let board = (w.board_w, w.board_h);
+    let normal_word = if allowance.extended.is_none() && allowance.limit > w.settings.move_in { "rush" } else { "move" };
     if normal > 0.0 {
-        specs.push(range_ring(from, SCALE.to_board(normal), RANGE_RING, 1.5, 0.6, RANGE_DASH));
+        let r = SCALE.to_board(normal);
+        specs.push(range_ring(from, r, RANGE_RING, 1.5, 0.6, RANGE_DASH));
+        specs.push(ring_label(from, r, &format!("{} {}", normal_word, fmt_limit(normal)), RING_LABEL_SIZE, RANGE_RING, board));
     }
     if max > normal {
-        specs.push(range_ring(from, SCALE.to_board(max), RANGE_RING, 1.0, 0.35, RANGE_DASH));
+        let r = SCALE.to_board(max);
+        specs.push(range_ring(from, r, RANGE_RING, 1.0, 0.35, RANGE_DASH));
+        specs.push(ring_label(from, r, &format!("rush {}", fmt_limit(max)), RING_LABEL_SIZE, RANGE_RING, board));
     }
     let leg = allowance.check(judge::move_inches(u, to));
     let [ruler_line, ruler_label] = ruler(from, to, &judge::leg_label(&leg), color, LABEL_SIZE + 1.0);
@@ -192,24 +204,36 @@ pub fn hide_drag_preview(ctx: &ReducerContext, game_id: u64, viewer: Identity, u
     }
 }
 
-/// The attack preview: a ring around the chosen attacker and, while hovering a target, the LOS
-/// line coloured by the verdict, labelled with the distance and the reason.
+/// The attack preview: a ring around the chosen attacker, its attack range (R8, centre to centre)
+/// as a labelled orange ring, a green ring on every enemy unit `judge_attack` would allow right now
+/// (in range, line of sight, attacker may act), and, while hovering a target, the LOS line
+/// coloured by the verdict, labelled with the distance and the reason.
 pub fn show_attack_preview(
     ctx: &ReducerContext,
     viewer: Identity,
+    w: &World,
     attacker: &TestbedUnit,
     target: Option<(&TestbedUnit, &Verdict)>,
-    board_w: f32,
 ) -> Result<(), String> {
     let l = layer(ctx, attacker.game_id, UI);
     let a = centre(attacker);
-    let mut specs = vec![ring(a, attacker.radius + 6.0, ATTACKER_RING, 3.0, 1.0)];
+    let range = SCALE.to_board(w.settings.range_in);
+    let mut specs = vec![
+        ring(a, attacker.radius + 6.0, ATTACKER_RING, 3.0, 1.0),
+        range_ring(a, range, ATTACK_RANGE_RING, 1.5, 0.85, ATTACK_RANGE_DASH),
+        ring_label(a, range, &format!("range {}", fmt_limit(w.settings.range_in)), RING_LABEL_SIZE, ATTACK_RANGE_RING, (w.board_w, w.board_h)),
+    ];
+    for t in w.units.iter().filter(|t| t.owner != attacker.owner) {
+        if matches!(judge::judge_attack(w, viewer, attacker, t), Verdict::Allow) {
+            specs.push(ring(centre(t), t.radius + 5.0, ALLOW_COLOR, 2.0, 0.9));
+        }
+    }
     if let Some((t, v)) = target {
         let b = centre(t);
         let inches = fmt_inches(SCALE.inches_between(a, b));
         let reason = verdict_reason(v);
         let label = if reason.is_empty() { inches } else { format!("{} {}", inches, reason) };
-        specs.extend(los_line(a, b, t.radius, &label, verdict_color(v), LABEL_SIZE + 1.0, board_w));
+        specs.extend(los_line(a, b, t.radius, &label, verdict_color(v), LABEL_SIZE + 1.0, w.board_w));
     }
     scene::ui_set_entity_shapes(ctx, attacker.game_id, viewer, l, ATTACK_ENTITY, specs)
 }
@@ -254,7 +278,7 @@ pub fn rebuild(ctx: &ReducerContext, game: &Game) -> Result<(), String> {
     attackers.sort_by_key(|a| a.unit_id);
     for a in attackers {
         if let Some(u) = w.unit(a.unit_id) {
-            show_attack_preview(ctx, a.identity, u, None, w.board_w)?;
+            show_attack_preview(ctx, a.identity, &w, u, None)?;
         }
     }
     Ok(())

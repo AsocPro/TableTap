@@ -86,7 +86,7 @@ pub fn rebuild(ctx: &ReducerContext, game: &Game) -> Result<(), String> {
         g,
         40,
         WidgetSpec::toggle("Attack", TOOL_ACTION, json!({ "tool": TOOL_ATTACK }), TOOL_ATTACK)
-            .help("Click your unit, then the target."),
+            .help("Your active unit is picked; otherwise click your unit. Then click the target."),
     )?;
     let (rush_label, rush_args) = rush_button(ctx, game);
     add_widget(

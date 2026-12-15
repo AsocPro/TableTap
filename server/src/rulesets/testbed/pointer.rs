@@ -185,7 +185,7 @@ fn attack_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: Connectio
                     release_attacker(ctx, &a);
                 }
                 ctx.db.testbed_attacker().insert(TestbedAttacker { connection_id: conn, game_id: game.id, identity: p.identity, unit_id: t.id });
-                project::show_attack_preview(ctx, p.identity, &t, None, game.board_w)
+                project::show_attack_preview(ctx, p.identity, &World::load(ctx, game), &t, None)
             }
             (Some(a), _, _) => {
                 release_attacker(ctx, &a); // empty board, the attacker itself, or a stale attacker
@@ -194,14 +194,16 @@ fn attack_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: Connectio
             _ => Ok(()),
         },
         PointerKind::Move => match (picked, attacker) {
-            (Some(_), Some(au)) => match target.filter(|t| t.id != au.id) {
-                Some(t) => {
-                    let w = World::load(ctx, game);
-                    let v = judge::judge_attack(&w, p.identity, &au, &t);
-                    project::show_attack_preview(ctx, p.identity, &au, Some((&t, &v)), game.board_w)
+            (Some(_), Some(au)) => {
+                let w = World::load(ctx, game);
+                match target.filter(|t| t.id != au.id) {
+                    Some(t) => {
+                        let v = judge::judge_attack(&w, p.identity, &au, &t);
+                        project::show_attack_preview(ctx, p.identity, &w, &au, Some((&t, &v)))
+                    }
+                    None => project::show_attack_preview(ctx, p.identity, &w, &au, None),
                 }
-                None => project::show_attack_preview(ctx, p.identity, &au, None, game.board_w),
-            },
+            }
             (Some(a), None) => {
                 release_attacker(ctx, &a);
                 Ok(())
