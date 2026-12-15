@@ -93,11 +93,12 @@ fn drag_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: ConnectionI
                 return Ok(()); // a click
             }
             let w = World::load(ctx, game);
-            let args = MoveArgs { unit: u.id, from_x: u.x, from_y: u.y, to_x: to.x, to_y: to.y };
+            let args = MoveArgs { unit: u.id, from_x: u.x, from_y: u.y, to_x: to.x, to_y: to.y, used_in: u.moved_in };
+            let leg = judge::allowance(&w, &u).check(judge::move_inches(&u, to));
             let proposal = Proposal {
                 action_id: MOVE_ACTION.to_string(),
                 args_json: serde_json::to_string(&args).map_err(|e| e.to_string())?,
-                summary: move_summary(&u.name, judge::move_inches(&u, to), w.settings.move_in),
+                summary: move_summary(&u.name, &leg),
             };
             commit(ctx, game, p, proposal)
         }

@@ -102,6 +102,7 @@ fn hand_out_units(ctx: &ReducerContext, game_id: u64, owner: Identity, seat: u8,
             activated: false,
             rushed: false,
             color: color.to_string(),
+            moved_in: 0.0,
         });
     }
 }
@@ -144,13 +145,13 @@ pub fn remove_unit(ctx: &ReducerContext, game_id: u64, unit_id: u64) {
 }
 
 /// Ends `unit_id`'s activation (TESTBED.md "Ending an activation"): mark it activated, clear
-/// `rushed` and `active_unit`; pass the turn on, or keep it, or start a new round.
+/// `rushed`, `moved_in` and `active_unit`; pass the turn on, or keep it, or start a new round.
 pub fn end_activation(ctx: &ReducerContext, game: &Game, unit_id: u64) -> Result<(), String> {
     let mut t = turn(ctx, game.id);
     let mut this_seat = t.active_seat;
     if let Some(u) = ctx.db.testbed_unit().id().find(unit_id).filter(|u| u.game_id == game.id) {
         this_seat = u.seat;
-        ctx.db.testbed_unit().id().update(TestbedUnit { activated: true, rushed: false, ..u });
+        ctx.db.testbed_unit().id().update(TestbedUnit { activated: true, rushed: false, moved_in: 0.0, ..u });
     }
     if t.active_unit == Some(unit_id) {
         t.active_unit = None;
@@ -173,8 +174,8 @@ pub fn end_activation(ctx: &ReducerContext, game: &Game, unit_id: u64) -> Result
         TurnAdvance::NewRound => {
             t.round += 1;
             t.active_seat = opening_seat(&alive) as u8;
-            for u in units.into_iter().filter(|u| u.activated || u.rushed) {
-                ctx.db.testbed_unit().id().update(TestbedUnit { activated: false, rushed: false, ..u });
+            for u in units.into_iter().filter(|u| u.activated || u.rushed || u.moved_in != 0.0) {
+                ctx.db.testbed_unit().id().update(TestbedUnit { activated: false, rushed: false, moved_in: 0.0, ..u });
             }
             log(ctx, game.id, None, LogKind::System, format!("Round {}", t.round), None);
         }

@@ -5,7 +5,7 @@
 use serde::Deserialize;
 use spacetimedb::{ReducerContext, Table};
 
-use super::judge::{default_settings, AttackArgs, MoveArgs};
+use super::judge::{self, default_settings, leg_label, AttackArgs, MoveArgs, World};
 use super::state;
 use super::tables::*;
 use super::{project, ui};
@@ -16,10 +16,13 @@ use crate::engine::types::{LogKind, Proposal};
 use crate::engine::ui::set_tool;
 use crate::rules::dice::roll_pool;
 use crate::rules::geom::clamp_circle_to_board;
-use crate::rules::{fmt_inches, fmt_limit, pt};
+use crate::rules::movement::LegCheck;
+use crate::rules::{fmt_inches, pt};
 
 /// How far (board units) a unit may be from a replayed move's `from` and still be "where it was".
 pub const FROM_TOLERANCE: f32 = 0.5;
+/// How far (inches) a unit's `moved_in` may differ from a replayed move's `used_in`.
+pub const USED_TOLERANCE: f32 = 0.01;
 
 #[derive(Deserialize)]
 struct ToolArgs {
@@ -52,8 +55,9 @@ fn whole(name: &str, v: f64, min: u8, max: u8) -> Result<u8, String> {
     }
 }
 
-pub fn move_summary(name: &str, inches: f32, move_in: f32) -> String {
-    format!("Move {} {} (max {})", name, fmt_inches(inches), fmt_limit(move_in))
+/// `Move A1 3.0" (total 6.0" / 6")`: the leg, the activation's total and the limit.
+pub fn move_summary(name: &str, c: &LegCheck) -> String {
+    format!("Move {} {}", name, leg_label(c))
 }
 
 pub fn attack_summary(attacker: &str, target: &str, inches: f32) -> String {
@@ -143,28 +147,30 @@ pub fn on_invoke(ctx: &ReducerContext, game: &Game, p: &Player, pr: &Proposal) -
     }
 }
 
-/// `testbed.move`: the unit must still exist in this game and stand at `from` (±0.5). The
-/// destination is clamped so the base stays on the board (Off mode skips the board rule).
+/// `testbed.move`: the unit must still exist in this game, stand at `from` (±0.5) and have the
+/// `moved_in` it had when proposed (else the replay is stale). The destination is clamped so the
+/// base stays on the board (Off mode skips the board rule). The leg is added to `moved_in`, read
+/// from the stored row, and `rushed` is set once the total passes `move_in`.
 fn apply_move(ctx: &ReducerContext, game: &Game, p: &Player, pr: &Proposal) -> Result<(), String> {
     let a: MoveArgs = serde_json::from_str(&pr.args_json).map_err(|e| bad_args(MOVE_ACTION, e))?;
-    if ![a.from_x, a.from_y, a.to_x, a.to_y].iter().all(|v| v.is_finite()) {
+    if ![a.from_x, a.from_y, a.to_x, a.to_y, a.used_in].iter().all(|v| v.is_finite()) {
         return Err("Coordinates must be finite numbers".to_string());
     }
     let u = unit_in_game(ctx, game, a.unit).ok_or_else(|| format!("Unit {} is gone", a.unit))?;
-    if (u.x - a.from_x).abs() > FROM_TOLERANCE || (u.y - a.from_y).abs() > FROM_TOLERANCE {
+    if (u.x - a.from_x).abs() > FROM_TOLERANCE || (u.y - a.from_y).abs() > FROM_TOLERANCE || (u.moved_in - a.used_in).abs() > USED_TOLERANCE {
         return Err(format!("{} has moved since this was proposed", u.name));
     }
     let to = clamp_circle_to_board(pt(a.to_x, a.to_y), u.radius, game.board_w, game.board_h);
-    let inches = SCALE.inches_between(pt(u.x, u.y), to);
-    let move_in = ctx.db.testbed_settings().game_id().find(game.id).unwrap_or_else(|| default_settings(game.id)).move_in;
-    let name = u.name.clone();
+    let w = World::load(ctx, game);
+    let c = judge::allowance(&w, &u).check(SCALE.inches_between(pt(u.x, u.y), to));
+    let summary = move_summary(&u.name, &c);
     let id = u.id;
-    ctx.db.testbed_unit().id().update(TestbedUnit { x: to.x, y: to.y, rushed: u.rushed || inches > move_in, ..u });
+    ctx.db.testbed_unit().id().update(TestbedUnit { x: to.x, y: to.y, rushed: u.rushed || c.past_limit(), moved_in: c.total, ..u });
     let mut t = state::turn(ctx, game.id);
     t.active_unit = Some(id);
     state::write_turn(ctx, t);
     project::refresh_units(ctx, game.id)?;
-    log(ctx, game.id, Some(p.identity), LogKind::Action, move_summary(&name, inches, move_in), None);
+    log(ctx, game.id, Some(p.identity), LogKind::Action, summary, None);
     Ok(())
 }
 

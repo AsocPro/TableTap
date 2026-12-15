@@ -10,6 +10,7 @@ use super::{ATTACK_ACTION, END_ACTION, MOVE_ACTION, SCALE};
 use crate::engine::tables::Game;
 use crate::engine::types::{Proposal, Verdict};
 use crate::rules::terrain::{check_leg, los_blocker, Base, Obstacle, Shape, TerrainProps};
+use crate::rules::movement::{Allowance, Band, LegCheck};
 use crate::rules::{fmt_inches, fmt_limit, pt, Pt, Rect};
 
 /// `testbed.move` args.
@@ -20,6 +21,10 @@ pub struct MoveArgs {
     pub from_y: f32,
     pub to_x: f32,
     pub to_y: f32,
+    /// The unit's `moved_in` when proposed. A replay is stale if it changed (the unit moved and
+    /// came back), so an old approval cannot push the total past what was approved.
+    #[serde(default)]
+    pub used_in: f32,
 }
 
 /// `testbed.attack` args.
@@ -91,6 +96,17 @@ pub fn move_inches(u: &TestbedUnit, to: Pt) -> f32 {
     SCALE.inches_between(centre(u), to)
 }
 
+/// The unit's allowance this activation (R4/R5): `move_in` normally, up to 2×`move_in` as a
+/// rush, minus what it already moved.
+pub fn allowance(w: &World, u: &TestbedUnit) -> Allowance {
+    Allowance::new(w.settings.move_in, Some(2.0 * w.settings.move_in), u.moved_in)
+}
+
+/// The ruler label and the leg part of summaries: `3.0" (total 6.0" / 6")`.
+pub fn leg_label(c: &LegCheck) -> String {
+    format!("{} (total {} / {})", fmt_inches(c.leg), fmt_inches(c.total), fmt_limit(c.limit))
+}
+
 /// What the R6 reason calls the board edge.
 const BOARD_EDGE: &str = "the board edge";
 
@@ -140,25 +156,19 @@ pub fn judge_move(w: &World, actor: Identity, u: &TestbedUnit, to: Pt) -> Verdic
     if let Err(reason) = may_activate(w, actor, u) {
         return Verdict::Deny(reason);
     }
-    if w.turn.active_unit == Some(u.id) {
-        // Deviation (TESTBED.md "Server implementation notes"): one move per activation.
-        return Verdict::Deny(format!("{} has already moved this activation", u.name));
+    // R4/R5 on the total of this activation's legs (multi-leg moves, TESTBED.md R4).
+    let c = allowance(w, u).check(move_inches(u, to));
+    let too_far = |c: &LegCheck| format!("Too far: {} total (max {})", fmt_inches(c.total), fmt_limit(c.max));
+    if c.band == Band::Over {
+        return Verdict::Deny(too_far(&c)); // R5
     }
-    let d = move_inches(u, to);
-    let max = w.settings.move_in;
-    if d > 2.0 * max {
-        return Verdict::Deny(format!("Too far: {} (max {})", fmt_inches(d), fmt_limit(2.0 * max))); // R5
-    }
-    // R6: the swept path against blocking terrain, then the destination.
+    // R6, per leg: the swept path against blocking terrain, then the destination.
     let others: Vec<Base> =
         w.units.iter().filter(|o| o.id != u.id).map(|o| Base { name: &o.name, centre: centre(o), radius: o.radius }).collect();
     if let Err(b) = check_leg(&w.terrain, &others, (w.board_w, w.board_h), centre(u), to, u.radius) {
         return Verdict::Deny(format!("Path blocked by {}", b.name(BOARD_EDGE)));
     }
-    if d > max {
-        return Verdict::Warn(format!("Rush: {} can't attack this activation", u.name)); // R4
-    }
-    Verdict::Allow
+    c.verdict(|_| format!("Rush: {} can't attack this activation", u.name), too_far) // R4
 }
 
 /// The rules for an attack (R1–R3, R7–R10).

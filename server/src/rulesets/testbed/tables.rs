@@ -56,6 +56,10 @@ pub struct TestbedUnit {
     /// The owner's `player.color` when the unit was handed out (or the owner last joined), so the
     /// projection does not depend on the owner still being in the game.
     pub color: String,
+    /// Inches moved in the current activation (the sum of its legs). Zero outside an activation:
+    /// reset when the activation ends and on reset. Appended (`rules-lib`).
+    #[default(0.0)]
+    pub moved_in: f32,
 }
 
 /// An axis-aligned terrain rectangle. `x`, `y` are the top-left corner. The two flags are the
@@ -88,7 +92,7 @@ pub struct TestbedTurn {
     /// Starts at 1.
     pub round: u32,
     pub active_seat: u8,
-    /// The unit mid-activation (it has moved and may still attack).
+    /// The unit mid-activation (it has moved and may move again or attack).
     pub active_unit: Option<u64>,
 }
 

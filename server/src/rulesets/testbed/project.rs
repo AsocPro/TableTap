@@ -117,18 +117,23 @@ pub fn delete_unit_shapes(ctx: &ReducerContext, game_id: u64, unit_id: u64) {
 // Previews (ui_shape, one viewer)
 // ---------------------------------------------------------------------------
 
-/// The drag preview: range rings at `move_in` and 2×`move_in` around the unit, a ruler from the
-/// unit to `to` labelled in inches, and a ghost at `to`, coloured by the verdict, with its reason.
+/// The drag preview, from the unit's current centre: dashed range rings at the *remaining*
+/// normal and rush allowance (a ring that is used up is not drawn), a ruler to `to` labelled
+/// with the leg and the activation's total (`3.0" (total 6.0" / 6")`), and a ghost at `to`,
+/// coloured by the verdict, with its reason.
 pub fn show_drag_preview(ctx: &ReducerContext, viewer: Identity, w: &World, u: &TestbedUnit, to: Pt, v: &Verdict) -> Result<(), String> {
     let l = layer(ctx, u.game_id, UI);
     let color = verdict_color(v);
     let from = centre(u);
-    let move_r = SCALE.to_board(w.settings.move_in);
-    let mut specs = vec![
-        range_ring(from, move_r, RANGE_RING, 1.5, 0.6, RANGE_DASH),
-        range_ring(from, 2.0 * move_r, RANGE_RING, 1.0, 0.35, RANGE_DASH),
-    ];
-    let [ruler_line, ruler_label] = ruler(from, to, &fmt_inches(judge::move_inches(u, to)), color, LABEL_SIZE + 1.0);
+    let allowance = judge::allowance(w, u);
+    let mut specs = Vec::new();
+    for (inches, width, opacity) in [(allowance.remaining(), 1.5, 0.6), (allowance.remaining_max(), 1.0, 0.35)] {
+        if inches > 0.0 {
+            specs.push(range_ring(from, SCALE.to_board(inches), RANGE_RING, width, opacity, RANGE_DASH));
+        }
+    }
+    let leg = allowance.check(judge::move_inches(u, to));
+    let [ruler_line, ruler_label] = ruler(from, to, &judge::leg_label(&leg), color, LABEL_SIZE + 1.0);
     specs.extend([ruler_line, ghost(to, u.radius, color), ruler_label]);
     let reason = verdict_reason(v);
     if !reason.is_empty() {
