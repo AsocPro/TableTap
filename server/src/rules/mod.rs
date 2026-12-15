@@ -33,7 +33,7 @@ pub use geom::{distance, midpoint, pt, Pt, Rect};
 #[allow(unused_imports)]
 pub use measure::{fmt_inches, fmt_limit, polyline_length, Scale};
 #[allow(unused_imports)]
-pub use movement::{Allowance, Band, LegCheck};
+pub use movement::{clamp_move, Allowance, Band, Clamped, LegCheck, Stop};
 #[allow(unused_imports)]
 pub use terrain::{check_leg, los_blocker, path_blocker, Base, Blocked, Obstacle, Shape, Terrain, TerrainProps};
 #[allow(unused_imports)]

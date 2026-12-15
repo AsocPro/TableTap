@@ -6,11 +6,16 @@
 //! The allowance holds numbers only. What the bands mean (no attack after a rush, ...) and the
 //! wording of reasons belong to the ruleset: `LegCheck::verdict` takes the reasons as closures.
 //!
+//! `clamp_move` is the drag-side companion: the farthest point towards a target that the
+//! allowance, the terrain and the board permit, with why it stopped (Strict-style dragging).
+//!
 //! Extension point (not implemented: Testbed has no difficult terrain): difficult ground. A
 //! ruleset that caps a move crossing difficult terrain (OPR: 6") builds the `Allowance` with
 //! `limit`/`extended` lowered to the cap once a leg crosses it (`terrain::TerrainProps::difficult`),
 //! or charges such legs at a multiple of their length before calling `check`.
 
+use super::geom::{distance, pt, Pt};
+use super::terrain::{path_blocker, Obstacle};
 use crate::engine::types::Verdict;
 
 /// Slack for float sums, in inches (3.0" + 3.0" must equal a 6" limit).
@@ -117,9 +122,101 @@ impl LegCheck {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Clamping a drag
+// ---------------------------------------------------------------------------
+
+/// Why `clamp_move` stopped short of the target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop<'a> {
+    /// It didn't: the target is reachable.
+    Reached,
+    /// The remaining allowance ran out.
+    Allowance,
+    /// Just before this movement-blocking obstacle.
+    Obstacle(&'a str),
+    /// The base would leave the board.
+    Edge,
+}
+
+/// The result of `clamp_move`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clamped<'a> {
+    pub to: Pt,
+    pub stop: Stop<'a>,
+}
+
+/// Board-unit slack kept from the board edge, so the clamped point passes `circle_on_board`.
+const EDGE_SLACK: f32 = 1e-3;
+/// Bisection steps when backing off an obstacle (2^-30 of the leg: far below a board unit).
+const OBSTACLE_STEPS: u32 = 30;
+
+/// The farthest point on the straight line from `from` towards `target` that a base of `radius`
+/// can reach: (a) within `remaining` board units, (b) with a clear swept path (stopping just
+/// before the first movement-blocking obstacle, found by bisection on the same swept test the
+/// rules use, so the result always passes it), (c) with the base on the `board` (`w`×`h`).
+/// Other bases are not considered: ending on one is for the rules to judge. Pure.
+pub fn clamp_move<'a, O: Obstacle>(from: Pt, target: Pt, remaining: f32, radius: f32, obstacles: &'a [O], board: (f32, f32)) -> Clamped<'a> {
+    let len = distance(from, target);
+    if len <= 0.0 {
+        return Clamped { to: from, stop: Stop::Reached };
+    }
+    let (ux, uy) = ((target.x - from.x) / len, (target.y - from.y) / len);
+    let at = |t: f32| pt(from.x + ux * t, from.y + uy * t);
+    let mut reach = len;
+    let mut stop = Stop::Reached;
+    let remaining = remaining.max(0.0);
+    if remaining < reach {
+        reach = remaining;
+        stop = Stop::Allowance;
+    }
+    // Board: the largest t keeping the centre within [r, w - r] x [r, h - r] on both axes.
+    let axis = |p: f32, u: f32, len: f32| -> f32 {
+        let (lo, hi) = (radius, len - radius);
+        if u > 0.0 {
+            ((hi - p) / u).max(0.0)
+        } else if u < 0.0 {
+            ((lo - p) / u).max(0.0)
+        } else {
+            f32::INFINITY
+        }
+    };
+    let edge = axis(from.x, ux, board.0).min(axis(from.y, uy, board.1));
+    if edge < reach {
+        reach = (edge - EDGE_SLACK).max(0.0);
+        stop = Stop::Edge;
+    }
+    // Obstacles: bisect for the longest clear prefix of the swept path.
+    if let Some(first) = path_blocker(obstacles, from, at(reach), radius) {
+        let mut name = first.name();
+        let (mut lo, mut hi) = (0.0f32, reach);
+        if path_blocker(obstacles, from, from, radius).is_some() {
+            hi = 0.0; // already touching: no clear prefix
+        }
+        for _ in 0..OBSTACLE_STEPS {
+            if hi - lo <= 1e-4 {
+                break;
+            }
+            let mid = (lo + hi) / 2.0;
+            match path_blocker(obstacles, from, at(mid), radius) {
+                Some(o) => {
+                    hi = mid;
+                    name = o.name();
+                }
+                None => lo = mid,
+            }
+        }
+        return Clamped { to: if lo > 0.0 { at(lo) } else { from }, stop: Stop::Obstacle(name) };
+    }
+    Clamped { to: if reach == len { target } else { at(reach) }, stop }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::geom::{circle_on_board, Rect};
+    use crate::rules::terrain::{Shape, Terrain, TerrainProps};
 
     fn rush(used: f32) -> Allowance {
         Allowance::new(6.0, Some(12.0), used)
@@ -168,5 +265,56 @@ mod tests {
         assert_eq!(rush(3.0).check(3.0).verdict(warn, deny), Verdict::Allow);
         assert_eq!(rush(6.0).check(3.0).verdict(warn, deny), Verdict::Warn("rush 9.0".to_string()));
         assert_eq!(rush(9.0).check(4.4).verdict(warn, deny), Verdict::Deny("Too far: 13.4 total (max 12)".to_string()));
+    }
+
+    fn wall() -> Vec<Terrain> {
+        vec![
+            Terrain { name: "Ruin".into(), shape: Shape::Rect(Rect::new(150.0, 60.0, 80.0, 60.0)), props: TerrainProps { blocks_los: true, ..Default::default() } },
+            Terrain { name: "Wall".into(), shape: Shape::Rect(Rect::new(290.0, 120.0, 20.0, 160.0)), props: TerrainProps { blocks_movement: true, blocks_los: true, difficult: false } },
+        ]
+    }
+    const BOARD: (f32, f32) = (600.0, 400.0);
+
+    #[test]
+    fn clamp_to_allowance_and_reached() {
+        let w = wall();
+        let c = clamp_move(pt(60.0, 200.0), pt(200.0, 200.0), 60.0, 12.0, &w, BOARD);
+        assert_eq!(c, Clamped { to: pt(120.0, 200.0), stop: Stop::Allowance });
+        let c = clamp_move(pt(60.0, 200.0), pt(100.0, 200.0), 60.0, 12.0, &w, BOARD);
+        assert_eq!(c, Clamped { to: pt(100.0, 200.0), stop: Stop::Reached });
+        // Ruins don't block movement.
+        let c = clamp_move(pt(100.0, 90.0), pt(260.0, 90.0), 500.0, 12.0, &w, BOARD);
+        assert_eq!(c.stop, Stop::Reached);
+        // Zero allowance, zero-length drag.
+        assert_eq!(clamp_move(pt(60.0, 200.0), pt(90.0, 200.0), 0.0, 12.0, &w, BOARD).to, pt(60.0, 200.0));
+        assert_eq!(clamp_move(pt(60.0, 200.0), pt(60.0, 200.0), 10.0, 12.0, &w, BOARD).stop, Stop::Reached);
+    }
+
+    #[test]
+    fn clamp_before_obstacle() {
+        let w = wall();
+        let c = clamp_move(pt(200.0, 200.0), pt(400.0, 200.0), 500.0, 12.0, &w, BOARD);
+        assert_eq!(c.stop, Stop::Obstacle("Wall"));
+        // Just before the wall face at x = 290 (base radius 12), and the path is clear.
+        assert!((c.to.x - 278.0).abs() < 0.01 && c.to.y == 200.0, "{:?}", c.to);
+        assert!(path_blocker(&w, pt(200.0, 200.0), c.to, 12.0).is_none());
+        // The allowance runs out first: allowance wins.
+        let c = clamp_move(pt(200.0, 200.0), pt(400.0, 200.0), 50.0, 12.0, &w, BOARD);
+        assert_eq!(c, Clamped { to: pt(250.0, 200.0), stop: Stop::Allowance });
+        // Already touching the wall and pushing into it: stays put.
+        let c = clamp_move(pt(278.0, 200.0), pt(300.0, 200.0), 50.0, 12.0, &w, BOARD);
+        assert_eq!(c, Clamped { to: pt(278.0, 200.0), stop: Stop::Obstacle("Wall") });
+    }
+
+    #[test]
+    fn clamp_at_board_edge() {
+        let w: Vec<Terrain> = vec![];
+        let c = clamp_move(pt(60.0, 200.0), pt(0.0, 200.0), 500.0, 12.0, &w, BOARD);
+        assert_eq!(c.stop, Stop::Edge);
+        assert!((c.to.x - 12.0).abs() < 0.01 && circle_on_board(c.to, 12.0, BOARD.0, BOARD.1), "{:?}", c.to);
+        // Diagonal: the nearer edge (top) stops it.
+        let c = clamp_move(pt(60.0, 40.0), pt(160.0, 0.0), 500.0, 12.0, &w, BOARD);
+        assert_eq!(c.stop, Stop::Edge);
+        assert!(circle_on_board(c.to, 12.0, BOARD.0, BOARD.1) && (c.to.y - 12.0).abs() < 0.01, "{:?}", c.to);
     }
 }
