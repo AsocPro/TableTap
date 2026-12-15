@@ -5,7 +5,8 @@
 #   make dev PERSIST=1             # keep game data between runs
 #   make dev CLIENT_PORT=18080     # host port already taken? remap it
 #   make check                     # type-check the client
-#   make all                       # what CI runs: type-check + build client + build server
+#   make test                      # server unit tests (cargo test)
+#   make all                       # what CI runs: type-check + tests + build client + build server
 #   make bindings                  # regenerate client/src/module_bindings, then review with git diff
 
 DB_PORT     ?= 3000
@@ -14,7 +15,7 @@ CALL        := dagger -m ci call
 PERSIST_FLAG := $(if $(PERSIST),--persist,)
 
 .DEFAULT_GOAL := help
-.PHONY: help dev check all build-client build-server bindings
+.PHONY: help dev check test all build-client build-server bindings
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -27,7 +28,10 @@ dev: ## Start SpacetimeDB + published module + client (Ctrl-C to stop)
 check: ## Type-check the client
 	$(CALL) check
 
-all: ## Type-check + build client + build server
+test: ## Run the server unit tests (cargo test)
+	$(CALL) test
+
+all: ## Type-check + server tests + build client + build server
 	$(CALL) all
 
 build-client: ## Bundle the client into ./dist
