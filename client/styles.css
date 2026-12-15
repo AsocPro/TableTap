@@ -500,6 +500,25 @@ body {
     color: #555;
     font-size: 14px;
     overflow-wrap: anywhere;
+    /* `\n` in server text is a line break (text is set with textContent) */
+    white-space: pre-line;
+}
+
+/* A Text widget with a label: collapsible section (components/WidgetPanel.ts) */
+.widget.widget-section {
+    display: block;
+}
+
+.widget-section > summary {
+    cursor: pointer;
+    color: #333;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.widget-section > .widget-text {
+    margin-top: 6px;
+    line-height: 1.5;
 }
 
 .widget-error {
