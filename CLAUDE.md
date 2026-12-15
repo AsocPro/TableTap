@@ -50,11 +50,40 @@ make bindings               # regenerate client/src/module_bindings (wipes + rew
 make build-client | build-server   # export ./dist or ./tabletap.wasm
 ```
 
-These are thin wrappers over `dagger -m ci call <function>`; the source directory defaults to the repo root, so no `--src .` is needed. Functions: `dev`, `build-server`, `build-client`, `check`, `test`, `all`, `bindings`.
+These are thin wrappers over `dagger -m ci call <function>`; the source directory defaults to the repo root, so no `--src .` is needed. Functions: `dev`, `build-server`, `build-client`, `check`, `test`, `all`, `bindings`, plus the cloud ones below (`publish-server`, `publish-client`, `publish`, `verify-dns`, in `ci/publish.go`).
 
 The `dev` service builds the WASM and client in isolated containers, then starts `spacetimedb-standalone` (v2.18.0, in-memory unless `--persist`), auto-publishes the module, and serves the static client with `python3 -m http.server`. The client defaults to `ws://<page host>:3000`; if you remapped `DB_PORT`, open the URL `make dev` prints (it adds `?server=localhost:<port>`). The client has no hot reload in this flow: re-run `make dev` after client edits (builds are cached, so it is quick after the first run).
 
 Builds use Dagger cache volumes (cargo registry + target, bun install cache), so only the first Rust build is slow (several minutes). `make bindings` generates from the compiled WASM (`spacetime generate --bin-path`), so it shares the `build-server` cache.
+
+### Cloud publish (Maincloud + Cloudflare Workers)
+
+The server module goes to SpacetimeDB Maincloud; the static client goes to a Cloudflare Worker (static assets), which serves `tabletap.asoc.pro`. The browser connects to Maincloud directly over WebSocket; the Worker never proxies game traffic. Credentials are Dagger secrets read from your environment:
+
+| Env var | What |
+|---|---|
+| `STDB_TOKEN` | SpacetimeDB login token (`spacetime login`, then the token in `~/.config/spacetime/cli.toml`) |
+| `CF_TOKEN` | Cloudflare API token: Workers edit, plus Zone read and DNS read/edit on `asoc.pro` |
+| `CF_ACCOUNT_ID` | Cloudflare account ID |
+
+```bash
+# Everything, server first (the client is skipped if the server publish fails).
+# With --hostname the custom domain is attached and then verified.
+dagger -m ci call publish --stdb-token env:STDB_TOKEN \
+  --cf-token env:CF_TOKEN --cf-account-id env:CF_ACCOUNT_ID \
+  --db-name <db-name> --hostname tabletap.asoc.pro
+
+# Pieces
+dagger -m ci call publish-server --token env:STDB_TOKEN --db-name <db-name>
+dagger -m ci call publish-client --cf-token env:CF_TOKEN --cf-account-id env:CF_ACCOUNT_ID --hostname tabletap.asoc.pro
+dagger -m ci call verify-dns --cf-token env:CF_TOKEN --cf-account-id env:CF_ACCOUNT_ID --hostname tabletap.asoc.pro
+```
+
+- Maincloud database names are global (lowercase letters, digits, dashes).
+- **Publishing never deletes data.** An incompatible schema change fails the publish. A change that breaks connected clients also fails unless you add `--break-clients` (still never deletes data). `--reset-data` passes `--delete-data=always` and **destroys all data**; use it only in development.
+- The client bakes `wss://maincloud.spacetimedb.com` in as its default server (`build-client --server-uri`, read as `VITE_DEFAULT_SERVER`); `?server=` still overrides it.
+- `verify-dns` checks the zone, that the hostname is attached to the `tabletap` worker (`client/wrangler.jsonc`), that any DNS record is proxied, and that `https://<hostname>/` returns 200.
+- These functions are uncached, so repeating a call always re-runs it. Design notes: `docs/CLOUD_PUBLISH.md`.
 
 **Versions are pinned exactly and must move together:** SpacetimeDB **2.18.0** — `spacetimedb = "=2.18.0"` in `server/Cargo.toml`, `"spacetimedb": "2.18.0"` in `client/package.json`, and `spacetimeVersion` (CLI + standalone release) in `ci/main.go`. `server/Cargo.lock` is committed and the WASM is built with `cargo build --locked` on `rust:1.100.1-bookworm` (spacetimedb 2.18 needs rustc ≥ 1.97). After bumping, run `make bindings` and `make all`.
 
