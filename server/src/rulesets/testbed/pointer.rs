@@ -4,9 +4,10 @@
 //!   unit stays put) coloured by `judge` (in Strict the destination is clamped to the remaining
 //!   allowance, terrain and board); Up proposes `testbed.move` through the gate; Cancel
 //!   drops the drag.
-//! - Attack tool: Down on your own unit picks the attacker; Down on any other unit with an
-//!   attacker picked proposes `testbed.attack` through the gate; Down on the attacker again or on
-//!   empty board clears it; Move over a unit shows the LOS line coloured by `judge`.
+//! - Attack tool (switching it on preselects your active unit): Down on your own unit picks the
+//!   attacker; Down on any other unit with an attacker picked proposes `testbed.attack` through the
+//!   gate; Down on the attacker again does nothing; Down on empty board clears it; Move over a
+//!   unit shows the LOS line coloured by `judge`. (No Escape: keys don't reach the server.)
 //!
 //! Idle moves (no drag, no attacker) do nothing here; the engine still updates the cursor.
 
@@ -180,6 +181,9 @@ fn attack_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: Connectio
                 };
                 commit(ctx, game, p, proposal)
             }
+            // Clicking the chosen attacker again keeps it (it used to clear it, which undid the
+            // preselect for anyone who clicks their unit first out of habit).
+            (Some(_), Some(au), Some(t)) if t.id == au.id => Ok(()),
             (picked, _, Some(t)) if t.owner == p.identity && picked.as_ref().map_or(true, |a| a.unit_id != t.id) => {
                 if let Some(a) = picked {
                     release_attacker(ctx, &a);
@@ -188,7 +192,7 @@ fn attack_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: Connectio
                 project::show_attack_preview(ctx, p.identity, &World::load(ctx, game), &t, None)
             }
             (Some(a), _, _) => {
-                release_attacker(ctx, &a); // empty board, the attacker itself, or a stale attacker
+                release_attacker(ctx, &a); // empty board, or a stale attacker
                 Ok(())
             }
             _ => Ok(()),
