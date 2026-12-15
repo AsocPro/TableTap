@@ -1,92 +1,123 @@
 import { DbConnection } from './module_bindings';
-import { boardPoint } from './board';
+import { boardPoint, type BoardSize } from './board';
+import { sendPointer, type PointerKind } from './net';
 
+// Never more than one Move per animation frame, and never faster than ~60 Hz even on
+// high-refresh displays.
+const MIN_MOVE_INTERVAL_MS = 15;
+
+// Forwards raw Pointer Events to the `pointer` reducer as absolute board coordinates. The
+// server decides what a press grabs and where a dragged unit goes; nothing here does hit
+// testing or delta math.
+//
+// - Moves are coalesced to at most one per animation frame (latest position wins).
+// - Any pending move is flushed before a Down or Up, so the server sees the press/release
+//   at the right place.
+// - Mouse/pen moves are sent even when nothing is pressed: the server drives cursors and
+//   hover from them. Touch has no hover, so only the active finger's moves are sent.
+// - A second finger (pan/zoom, see BoardView), pointercancel, window blur and the tab
+//   becoming hidden all send Cancel, which releases any drag.
+//
+// Returns a function that removes the document/window listeners (used when leaving the game).
 export function handleInput(
     game_id: bigint,
     dbConnection: DbConnection,
     canvas: HTMLCanvasElement,
+    boardSize: () => BoardSize,
     isHistoricalView: () => boolean
-) {
-    // Positions are tracked in whole board units. The server takes integer offsets (u32), and
-    // the SDK truncates fractions, so sending raw float deltas would lose sub-unit movement.
-    // At high zoom one screen pixel is well under one board unit, which would make slow drags
-    // barely move the unit. Sending the difference of rounded positions never loses movement.
-    // Mouse moves are sent to the server even when nothing is being dragged, so that things
-    // like live cursors and highlights can be driven server-side later.
+): () => void {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    // Pointer id of the press that was sent as Down (null when nothing is pressed)
+    let activePointer: number | null = null;
     let lastX = 0;
     let lastY = 0;
+    let pendingMove: { x: number; y: number } | null = null;
+    let frameRequested = false;
+    let lastMoveSent = 0;
 
-    // Two or more fingers are reserved for pan/zoom (see BoardView)
-    function isMultiTouch(event: Event) {
-        return 'touches' in event && (event as TouchEvent).touches.length > 1;
+    function send(kind: PointerKind, x: number, y: number) {
+        sendPointer(dbConnection, game_id, kind, x, y);
     }
 
-    function pointFrom(event: MouseEvent | TouchEvent) {
-        if ('touches' in event) {
-            const touch = event.touches[0];
-            return touch ? boardPoint(canvas, touch.clientX, touch.clientY) : null;
-        }
-        return boardPoint(canvas, event.clientX, event.clientY);
+    function flushMove() {
+        if (!pendingMove) return;
+        const { x, y } = pendingMove;
+        pendingMove = null;
+        lastMoveSent = performance.now();
+        send('Move', x, y);
     }
 
-    function toBoardUnits(point: { x: number; y: number }) {
-        return { x: Math.max(0, Math.round(point.x)), y: Math.max(0, Math.round(point.y)) };
-    }
-
-    function startMove(event: MouseEvent | TouchEvent) {
-        if (isHistoricalView()) return;
-        // Only the primary button drags units; middle button is used for panning
-        if (event instanceof MouseEvent && event.button !== 0) return;
-        // A second finger ends the current drag instead of starting a new one
-        if (isMultiTouch(event)) {
-            stopMove();
+    function onFrame() {
+        frameRequested = false;
+        if (!pendingMove) return;
+        if (performance.now() - lastMoveSent < MIN_MOVE_INTERVAL_MS) {
+            requestFrame();
             return;
         }
-        event.preventDefault();
-
-        const raw = pointFrom(event);
-        if (!raw) return;
-        const point = toBoardUnits(raw);
-        lastX = point.x;
-        lastY = point.y;
-
-        // Send mousedown event to server
-        dbConnection.reducers.handleMouseEvent(game_id, "mousedown", point.x, point.y, 0, 0);
+        flushMove();
     }
 
-    function moveUnit(event: MouseEvent | TouchEvent) {
-        if (isHistoricalView() || isMultiTouch(event)) return;
-        event.preventDefault();
-
-        const raw = pointFrom(event);
-        if (!raw) return;
-        const point = toBoardUnits(raw);
-
-        // Calculate offset from last position (whole units, so nothing is truncated away)
-        const offsetX = point.x - lastX;
-        const offsetY = point.y - lastY;
-        lastX = point.x;
-        lastY = point.y;
-
-        // Send mousemove event to server
-        dbConnection.reducers.handleMouseEvent(game_id, "mousemove", point.x, point.y, offsetX, offsetY);
+    function requestFrame() {
+        if (frameRequested) return;
+        frameRequested = true;
+        requestAnimationFrame(onFrame);
     }
 
-    function stopMove(event?: Event) {
+    function track(event: PointerEvent) {
+        const point = boardPoint(canvas, event.clientX, event.clientY, boardSize());
+        lastX = point.x;
+        lastY = point.y;
+        return point;
+    }
+
+    function cancel() {
+        pendingMove = null;
+        activePointer = null;
+        send('Cancel', lastX, lastY);
+    }
+
+    canvas.addEventListener('pointerdown', (event) => {
+        // A second finger means pan/zoom: end the current drag instead of starting a new one
+        if (event.pointerType === 'touch' && !event.isPrimary) {
+            if (activePointer !== null) cancel();
+            return;
+        }
+        // Only the primary button presses; the middle button pans (BoardView)
+        if (event.button !== 0 || activePointer !== null) return;
         if (isHistoricalView()) return;
-        if (event instanceof MouseEvent && event.button !== 0) return;
+        event.preventDefault();
 
-        // Send mouseup event to server
-        dbConnection.reducers.handleMouseEvent(game_id, "mouseup", lastX, lastY, 0, 0);
-    }
+        const point = track(event);
+        flushMove();
+        activePointer = event.pointerId;
+        send('Down', point.x, point.y);
+    }, { signal });
 
-    // Mouse events
-    canvas.addEventListener('mousedown', startMove);
-    document.addEventListener('mousemove', moveUnit);
-    document.addEventListener('mouseup', stopMove);
+    document.addEventListener('pointermove', (event) => {
+        const isActive = event.pointerId === activePointer;
+        if (!isActive && (event.pointerType === 'touch' || activePointer !== null)) return;
+        if (isActive) event.preventDefault();
+        pendingMove = track(event);
+        requestFrame();
+    }, { signal });
 
-    // Touch events
-    canvas.addEventListener('touchstart', startMove, { passive: false });
-    document.addEventListener('touchmove', moveUnit, { passive: false });
-    document.addEventListener('touchend', stopMove);
+    document.addEventListener('pointerup', (event) => {
+        if (event.pointerId !== activePointer) return;
+        const point = track(event);
+        pendingMove = point;
+        flushMove();
+        activePointer = null;
+        send('Up', point.x, point.y);
+    }, { signal });
+
+    document.addEventListener('pointercancel', (event) => {
+        if (activePointer === null || event.pointerId === activePointer) cancel();
+    }, { signal });
+    window.addEventListener('blur', cancel, { signal });
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') cancel();
+    }, { signal });
+
+    return () => controller.abort();
 }

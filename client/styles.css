@@ -25,9 +25,12 @@ body {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    /* safe: a long games list scrolls instead of being cut off at the top */
+    justify-content: safe center;
     gap: 12px;
+    box-sizing: border-box;
     padding: 16px;
+    overflow-y: auto;
     text-align: center;
 }
 
@@ -37,16 +40,279 @@ body {
 }
 
 .game-select input {
+    box-sizing: border-box;
     width: min(320px, 100%);
     padding: 10px;
     font-size: 16px; /* 16px stops iOS zooming the page on focus */
 }
 
 .game-select button {
+    box-sizing: border-box;
     width: min(320px, 100%);
     padding: 10px 16px;
     font-size: 16px;
     cursor: pointer;
+}
+
+.game-select h2 {
+    margin: 8px 0 0;
+    font-size: 18px;
+}
+
+.game-select .player-row {
+    display: flex;
+    gap: 8px;
+    width: min(320px, 100%);
+}
+
+.game-select .player-row input[type="text"] {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+}
+
+.game-select input[type="color"] {
+    width: 48px;
+    padding: 2px;
+    height: auto;
+    cursor: pointer;
+}
+
+.game-select .status {
+    min-height: 1.2em;
+    margin: 0;
+    color: #555;
+}
+
+.game-select .status.error {
+    color: #c0392b;
+}
+
+.game-list {
+    width: min(320px, 100%);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.game-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    background: #fff;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    text-align: left;
+}
+
+.game-item .game-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-wrap: anywhere;
+}
+
+.game-item .game-text span {
+    font-size: 13px;
+    color: #666;
+}
+
+.game-select .game-item button {
+    width: auto;
+}
+
+.game-empty {
+    color: #777;
+}
+
+.create-game {
+    width: min(320px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.game-select .create-game input,
+.game-select .create-game button {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+/* ---------- Players tab ---------- */
+
+.player-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.player {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid #eee;
+}
+
+.player.offline .player-name {
+    color: #888;
+}
+
+.player-swatch {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    border: 1px solid rgba(0, 0, 0, 0.2);
+}
+
+.player-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.player-you {
+    color: #888;
+    font-size: 13px;
+}
+
+.player-badge {
+    padding: 1px 6px;
+    border-radius: 8px;
+    background: #3498db;
+    color: #fff;
+    font-size: 12px;
+}
+
+.player-online {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    margin-left: auto;
+    border-radius: 50%;
+    background: #2ecc71;
+}
+
+.player.offline .player-online {
+    background: #bbb;
+}
+
+/* ---------- Rules header, leave ---------- */
+
+.rules-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    font-size: 14px;
+}
+
+.rules-header select {
+    margin-left: 4px;
+    padding: 2px 4px;
+    font-size: 14px;
+}
+
+.rules-error {
+    margin-top: 4px;
+    color: #c0392b;
+    font-size: 13px;
+}
+
+.leave-game {
+    margin-top: 10px;
+    padding: 6px 12px;
+    border: 1px solid #c0392b;
+    border-radius: 4px;
+    background: #fff;
+    color: #c0392b;
+    cursor: pointer;
+}
+
+/* ---------- Banners above the board ---------- */
+
+.board-column {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.connection-status {
+    padding: 6px 12px;
+    background: #f39c12;
+    color: #fff;
+    font-size: 14px;
+}
+
+.connection-status[hidden],
+.rules-error[hidden] {
+    display: none;
+}
+
+.override-banners {
+    display: flex;
+    flex-direction: column;
+}
+
+.override-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 6px 12px;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.override-banner.draft { background: #fdecea; }
+.override-banner.waiting { background: #fef5e7; }
+.override-banner.ask { background: #eaf2fb; }
+
+.override-text {
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+.override-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.override-controls input {
+    width: 160px;
+    padding: 4px;
+}
+
+.override-controls button {
+    padding: 4px 10px;
+    cursor: pointer;
+}
+
+.override-error {
+    flex-basis: 100%;
+    color: #c0392b;
+    font-size: 13px;
+}
+
+.game-item .game-text .game-rules {
+    font-size: 12px;
+    color: #888;
+}
+
+.create-game select {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 10px;
+    font-size: 16px;
 }
 
 /* ---------- App shell ---------- */
@@ -80,10 +346,14 @@ body {
     display: flex;
     border-top: 1px solid #ddd;
     background: #fff;
+    /* server-described panels can add tabs: scroll sideways instead of squeezing labels */
+    overflow-x: auto;
+    scrollbar-width: none;
 }
 
 .tab-button {
-    flex: 1;
+    flex: 1 0 auto;
+    white-space: nowrap;
     padding: 12px 4px;
     border: none;
     background: none;
@@ -199,4 +469,138 @@ body {
 .zoom-controls button:nth-child(2) {
     min-width: 64px;
     font-size: 14px;
+}
+
+/* ---------- Server-described widgets (components/WidgetPanel.ts) ---------- */
+
+.widget-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.widget {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.widget[hidden],
+.widget-field[hidden],
+.widget-help[hidden],
+.widget-error[hidden],
+.widget-form[hidden],
+.widget-form-title[hidden] {
+    display: none;
+}
+
+.widget-text,
+.widget-help {
+    margin: 0;
+    color: #555;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.widget-error {
+    margin: 0;
+    color: #c0392b;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.widget-button {
+    align-self: flex-start;
+    padding: 8px 16px;
+    border: 1px solid #ccc;
+    border-radius: 5px;
+    background: #eee;
+    color: #222;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.widget-button.widget-style-primary {
+    border-color: #2a7fba;
+    background: #3498db;
+    color: #fff;
+}
+
+.widget-button.widget-style-danger {
+    border-color: #e03030;
+    background: #ff4444;
+    color: #fff;
+}
+
+.widget-button[aria-pressed="true"] {
+    border-color: #e05555;
+    background: #ff6b6b;
+    color: #fff;
+    box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.2);
+}
+
+.widget-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.widget-form-title {
+    font-weight: 600;
+    font-size: 14px;
+}
+
+.widget-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    background: #fff;
+    border: 1px solid #eee;
+    border-radius: 4px;
+}
+
+.widget-form-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.widget-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+}
+
+.widget-field label {
+    flex: none;
+    width: 96px;
+    overflow-wrap: anywhere;
+}
+
+.widget-field-checkbox label {
+    width: auto;
+}
+
+.widget-field input[type="number"],
+.widget-field input[type="text"],
+.widget-field select {
+    flex: 1;
+    min-width: 0;
+    padding: 4px;
+    font-size: 16px; /* 16px stops iOS zooming the page on focus */
+}
+
+.widget-field input[type="color"] {
+    width: 48px;
+    height: 28px;
+    padding: 2px;
+}
+
+.widget-field [aria-invalid="true"] {
+    outline: 2px solid #c0392b;
+}
+
+.widget-disabled {
+    color: #999;
 }

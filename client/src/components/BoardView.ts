@@ -1,4 +1,4 @@
-import { BOARD_WIDTH, BOARD_HEIGHT } from '../board';
+import type { BoardSize } from '../board';
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
@@ -17,10 +17,12 @@ export class BoardView {
     private board: HTMLElement;
     private zoomLabel: HTMLButtonElement;
     private zoom = 1;
+    private size: BoardSize;
     private gesture: { startZoom: number; startDistance: number; lastX: number; lastY: number } | null = null;
 
-    constructor(board: HTMLElement, private onZoomChange: (zoom: number) => void) {
+    constructor(board: HTMLElement, size: BoardSize, private onZoomChange: (zoom: number) => void) {
         this.board = board;
+        this.size = { ...size };
 
         this.area = document.createElement('div');
         this.area.className = 'board-area';
@@ -54,6 +56,14 @@ export class BoardView {
         return this.zoom;
     }
 
+    // The board size (from the `games` row) changed: refit the view
+    setBoardSize(w: number, h: number) {
+        if (w === this.size.w && h === this.size.h) return;
+        this.size = { w, h };
+        this.board.style.width = '';
+        this.fit();
+    }
+
     // Zoom so the whole board is visible
     fit() {
         const rect = this.viewport.getBoundingClientRect();
@@ -63,7 +73,7 @@ export class BoardView {
     private fitZoom(): number {
         const availableWidth = this.viewport.clientWidth - FIT_PADDING * 2;
         const availableHeight = this.viewport.clientHeight - FIT_PADDING * 2;
-        return clamp(Math.min(availableWidth / BOARD_WIDTH, availableHeight / BOARD_HEIGHT));
+        return clamp(Math.min(availableWidth / this.size.w, availableHeight / this.size.h));
     }
 
     private makeButton(text: string, title: string, onClick: () => void): HTMLButtonElement {
@@ -98,8 +108,8 @@ export class BoardView {
     private applyZoom(zoom: number) {
         if (zoom === this.zoom && this.board.style.width) return;
         this.zoom = zoom;
-        this.board.style.width = `${BOARD_WIDTH * zoom}px`;
-        this.board.style.height = `${BOARD_HEIGHT * zoom}px`;
+        this.board.style.width = `${this.size.w * zoom}px`;
+        this.board.style.height = `${this.size.h * zoom}px`;
         this.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
         this.onZoomChange(zoom);
     }

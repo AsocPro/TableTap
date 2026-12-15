@@ -1,131 +1,74 @@
-import type { GameState, Unit, Terrain, Underlay, Overlay } from "./module_bindings";
-import { ShapeType } from "./module_bindings";
+// Draws one scene shape (a `scene_shape`, `my_ui_shape` or `snapshot_shape` row) onto a 2D
+// context. Every visual fact (kind, transform, colors, stroke width, text) comes from the
+// row; nothing here knows about rulesets, layers or legacy shape tables.
 
-export class Renderer {
-    private contexts: {
-        underlay: CanvasRenderingContext2D;
-        terrain: CanvasRenderingContext2D;
-        units: CanvasRenderingContext2D;
-        overlay: CanvasRenderingContext2D;
-    };
-    // Bitmap pixels per board unit (includes zoom and device pixel ratio)
-    private scale = 1;
+export type ShapeKindName = 'Circle' | 'Rectangle' | 'Line' | 'Polygon' | 'Text';
 
-    constructor(
-        contexts: {
-            underlay: CanvasRenderingContext2D;
-            terrain: CanvasRenderingContext2D;
-            units: CanvasRenderingContext2D;
-            overlay: CanvasRenderingContext2D;
-        }
-    ) {
-        this.contexts = contexts;
-    }
+// The visual columns shared by `scene_shape`, `ui_shape` and `snapshot_shape` (structural,
+// so any of the three generated row types fits).
+export interface ShapeRow {
+    kind: { tag: ShapeKindName };
+    x: number;
+    y: number;
+    rotation: number;
+    scale: number;
+    points: { x: number; y: number }[];
+    w: number;
+    h: number;
+    fill: string;
+    stroke: string;
+    strokeWidth: number;
+    opacity: number;
+    text: string;
+    font: string;
+}
 
-    setScale(scale: number) {
-        this.scale = scale;
-    }
+// The caller sets the base transform (board units → bitmap pixels) before drawing.
+// Local coordinates: Circle and Rectangle are centered on the origin, Line and Polygon use
+// `points`, Text is drawn at the origin (alphabetic baseline).
+export function drawShape(ctx: CanvasRenderingContext2D, s: ShapeRow) {
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(s.rotation);
+    ctx.scale(s.scale, s.scale);
+    ctx.globalAlpha = s.opacity;
+    ctx.fillStyle = s.fill;
+    ctx.strokeStyle = s.stroke;
+    ctx.lineWidth = s.strokeWidth;
 
-    clearLayer(layer: keyof typeof this.contexts) {
-        const ctx = this.contexts[layer];
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-        ctx.restore();
-    }
-
-    clearAllLayers() {
-        this.clearLayer('underlay');
-        this.clearLayer('terrain');
-        this.clearLayer('units');
-        this.clearLayer('overlay');
-    }
-
-    drawShapes(ctx: CanvasRenderingContext2D, shapes: Unit[] | Terrain[] | Underlay[] | Overlay[]) {
-        ctx.save();
-        ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-        for (const shape of shapes) {
-
-            ctx.fillStyle = shape.color;
-            ctx.strokeStyle = shape.color;
-            ctx.lineWidth = 2;
-
-            // Add border for non-traversable terrain
-            if ('traversable' in shape && !shape.traversable) {
-                ctx.strokeStyle = '#000000';
-                ctx.lineWidth = 3;
+    const fill = s.fill !== '';
+    const stroke = s.stroke !== '';
+    switch (s.kind.tag) {
+        case 'Circle':
+            ctx.beginPath();
+            ctx.arc(0, 0, s.w / 2, 0, 2 * Math.PI);
+            if (fill) ctx.fill();
+            if (stroke) ctx.stroke();
+            break;
+        case 'Rectangle':
+            if (fill) ctx.fillRect(-s.w / 2, -s.h / 2, s.w, s.h);
+            if (stroke) ctx.strokeRect(-s.w / 2, -s.h / 2, s.w, s.h);
+            break;
+        case 'Line':
+        case 'Polygon': {
+            const [first, ...rest] = s.points;
+            if (!first) break;
+            ctx.beginPath();
+            ctx.moveTo(first.x, first.y);
+            for (const p of rest) ctx.lineTo(p.x, p.y);
+            if (s.kind.tag === 'Polygon') {
+                ctx.closePath();
+                if (fill) ctx.fill();
             }
-
-            switch (shape.shapeType.tag) {
-                case "Circle":
-                    this.drawCircle(ctx, shape);
-                    break;
-                case "Rectangle":
-                    this.drawRectangle(ctx, shape);
-                    break;
-                case "Line":
-                    this.drawLine(ctx, shape);
-                    break;
-                case "Polygon":
-                    this.drawPolygon(ctx, shape);
-                    break;
-                case "Text":
-                    this.drawText(ctx, shape);
-                    break;
+            if (stroke) ctx.stroke();
+            break;
+        }
+        case 'Text':
+            if (fill) {
+                ctx.font = `${s.h}px ${s.font || 'Arial'}`;
+                ctx.fillText(s.text, 0, 0);
             }
-        }
-        ctx.restore();
+            break;
     }
-
-    private drawCircle(ctx: CanvasRenderingContext2D, shape: Unit | Terrain | Underlay | Overlay) {
-        if (!shape.position?.[0] || !shape.size?.[0]) return;
-        const center = shape.position[0];
-        const radius = shape.size[0] / 2;
-        ctx.beginPath();
-        ctx.arc(center.x, center.y, radius, 0, 2 * Math.PI);
-        ctx.fill();
-        ctx.stroke();
-    }
-
-    private drawRectangle(ctx: CanvasRenderingContext2D, shape: Unit | Terrain | Underlay | Overlay) {
-        if (!shape.position?.[0] || !shape.size?.[0] || !shape.size?.[1]) return;
-        const width = shape.size[0];
-        const height = shape.size[1];
-        const x = shape.position[0].x - width / 2;
-        const y = shape.position[0].y - height / 2; 
-        ctx.fillRect(x, y, width, height);
-        ctx.strokeRect(x, y, width, height);
-    }
-
-    private drawLine(ctx: CanvasRenderingContext2D, shape: Unit | Terrain | Underlay | Overlay) {
-        if (!shape.position?.[0] || !shape.position?.[1]) return;
-        const start = shape.position[0];
-        const end = shape.position[1];
-        ctx.beginPath();
-        ctx.moveTo(start.x, start.y);
-        ctx.lineTo(end.x, end.y);
-        ctx.stroke();
-    }
-
-    private drawPolygon(ctx: CanvasRenderingContext2D, shape: Unit | Terrain | Underlay | Overlay) {
-        if (!shape.position?.[0] || shape.position.length < 3) return;
-        const firstPoint = shape.position[0];
-        ctx.beginPath();
-        ctx.moveTo(firstPoint.x, firstPoint.y);
-        for (let i = 1; i < shape.position.length; i++) {
-            const point = shape.position[i];
-            if (!point) continue;
-            ctx.lineTo(point.x, point.y);
-        }
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-    }
-
-    private drawText(ctx: CanvasRenderingContext2D, shape: Unit | Terrain | Underlay | Overlay) {
-        if (!shape.position?.[0] || !shape.size?.[0]) return;
-        const pos = shape.position[0];
-        ctx.font = `${shape.size[0]}px Arial`;
-        ctx.fillText(shape.color, pos.x, pos.y);
-    }
+    ctx.restore();
 }
