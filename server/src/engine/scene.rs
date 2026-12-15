@@ -8,7 +8,7 @@
 use spacetimedb::{Identity, ReducerContext, Table, ViewContext};
 
 use super::tables::*;
-use super::types::{Point2, SceneRef, ShapeKind};
+use super::types::{Point2, SceneRef, ShapeKind, TextAlign, TextBaseline};
 
 /// Most local points of one shape.
 pub const MAX_POINTS: usize = 64;
@@ -40,11 +40,17 @@ pub struct ShapeSpec {
     pub text: String,
     pub font: String,
     pub hittable: bool,
+    /// Text: horizontal alignment at (x, y); `Left` by default.
+    pub align: TextAlign,
+    /// Text: vertical anchor at (x, y); `Alphabetic` (baseline) by default.
+    pub baseline: TextBaseline,
+    /// Stroke dash length (and gap) in local units; 0 = solid.
+    pub stroke_dash: f32,
 }
 
 impl ShapeSpec {
     /// A shape of `kind` at (x, y): z 0, no rotation, scale 1, opacity 1, no points, size 0, no
-    /// fill or stroke, not hittable.
+    /// fill or stroke, not hittable, left/alphabetic text, solid stroke.
     pub fn new(kind: ShapeKind, x: f32, y: f32) -> Self {
         ShapeSpec {
             z: 0,
@@ -63,20 +69,23 @@ impl ShapeSpec {
             text: String::new(),
             font: String::new(),
             hittable: false,
+            align: TextAlign::Left,
+            baseline: TextBaseline::Alphabetic,
+            stroke_dash: 0.0,
         }
     }
 
     /// Checks every number is finite and every length within bounds.
     pub fn validate(&self) -> Result<(), String> {
-        let nums = [self.x, self.y, self.rotation, self.scale, self.w, self.h, self.stroke_width, self.opacity];
+        let nums = [self.x, self.y, self.rotation, self.scale, self.w, self.h, self.stroke_width, self.opacity, self.stroke_dash];
         if nums.iter().any(|v| !v.is_finite()) || self.points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
             return Err("Shape numbers must be finite".to_string());
         }
         if self.scale <= 0.0 {
             return Err(format!("Shape scale must be positive, got {}", self.scale));
         }
-        if self.w < 0.0 || self.h < 0.0 || self.stroke_width < 0.0 {
-            return Err("Shape size and stroke width must not be negative".to_string());
+        if self.w < 0.0 || self.h < 0.0 || self.stroke_width < 0.0 || self.stroke_dash < 0.0 {
+            return Err("Shape size, stroke width and stroke dash must not be negative".to_string());
         }
         if !(0.0..=1.0).contains(&self.opacity) {
             return Err(format!("Shape opacity must be 0..1, got {}", self.opacity));
@@ -126,6 +135,9 @@ macro_rules! spec_of {
             text: $r.text.clone(),
             font: $r.font.clone(),
             hittable: $r.hittable,
+            align: $r.align,
+            baseline: $r.baseline,
+            stroke_dash: $r.stroke_dash,
         }
     };
 }
@@ -150,6 +162,9 @@ macro_rules! row_of {
             text: $s.text,
             font: $s.font,
             hittable: $s.hittable,
+            align: $s.align,
+            baseline: $s.baseline,
+            stroke_dash: $s.stroke_dash,
         }
     };
 }

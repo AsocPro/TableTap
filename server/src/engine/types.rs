@@ -97,6 +97,25 @@ pub enum ShapeKind {
     Text,
 }
 
+/// Horizontal alignment of a Text shape at its origin (canvas `textAlign`). Unit-only, append-only.
+/// `Left` is the step-4 behaviour and the column default.
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// Vertical anchor of a Text shape at its origin (canvas `textBaseline`). Unit-only, append-only.
+/// `Alphabetic` is the step-4 behaviour and the column default.
+#[derive(SpacetimeType, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextBaseline {
+    Alphabetic,
+    Top,
+    Middle,
+    Bottom,
+}
+
 /// What generic hit testing found under the pointer (plain Rust, not stored).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneRef {
