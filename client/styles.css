@@ -78,6 +78,22 @@ body {
     cursor: pointer;
 }
 
+.game-select .advanced {
+    width: min(320px, 100%);
+    font-size: 0.85em;
+    color: #555;
+}
+
+.game-select .advanced > summary {
+    cursor: pointer;
+    margin-bottom: 4px;
+}
+
+.game-select .advanced input {
+    width: 100%;
+    box-sizing: border-box;
+}
+
 .game-select .status {
     min-height: 1.2em;
     margin: 0;

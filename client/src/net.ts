@@ -57,8 +57,13 @@ function byId<T extends { id: bigint }>(a: T, b: T) {
 
 // Local dev publishes the module as `tabletap`. A cloud build bakes in the Maincloud
 // database name (VITE_DATABASE_NAME, set by `build-client --database-name`), because
-// Maincloud names are global and may differ.
-const DATABASE_NAME = import.meta.env.VITE_DATABASE_NAME || 'tabletap';
+// Maincloud names are global and may differ. A ?db=<name> query parameter overrides it,
+// and so does the field on the start screen.
+export const FALLBACK_DATABASE_NAME = import.meta.env.VITE_DATABASE_NAME || 'tabletap';
+
+export function defaultDatabaseName(): string {
+    return new URLSearchParams(window.location.search).get('db')?.trim() || FALLBACK_DATABASE_NAME;
+}
 // The SDK's automatic reconnect backs off from 1 s; cap the wait so a client comes back soon
 // after a module publish or a server restart.
 const RECONNECT_MAX_DELAY_MS = 8000;
@@ -98,13 +103,13 @@ export interface ConnectHandlers {
 
 // Returns a function that disconnects whichever connection is current. Disconnecting through
 // it never reports onLost/onReconnecting.
-export function connect(serverUri: string, handlers: ConnectHandlers): () => void {
+export function connect(serverUri: string, databaseName: string, handlers: ConnectHandlers): () => void {
     const saved = localStorage.getItem(tokenKey(serverUri)) ?? undefined;
     let closed = false;
     let connected = false;
     const build = (token: string | undefined): DbConnection => DbConnection.builder()
         .withUri(serverUri)
-        .withDatabaseName(DATABASE_NAME)
+        .withDatabaseName(databaseName)
         .withToken(token)
         .withAutomaticReconnect({ maxDelayMs: RECONNECT_MAX_DELAY_MS })
         .onConnect((conn, _identity, newToken) => {
