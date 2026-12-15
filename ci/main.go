@@ -145,13 +145,22 @@ func (m *TabletapCi) BuildServer(
 // BuildClient bundles the TypeScript/Vite client into a static dist directory.
 //
 //	dagger -m ci call build-client export --path ./dist
+//	dagger -m ci call build-client --server-uri wss://maincloud.spacetimedb.com export --path ./dist
 func (m *TabletapCi) BuildClient(
 	// Repository root.
 	// +defaultPath="/"
 	// +ignore=["**/node_modules", "**/target", "**/dist", ".git"]
 	src *dagger.Directory,
+	// Default SpacetimeDB address baked into the bundle (e.g.
+	// wss://maincloud.spacetimedb.com). Empty keeps the same-host default.
+	// +optional
+	serverUri string,
 ) *dagger.Directory {
-	return clientBase(src).
+	ctr := clientBase(src)
+	if serverUri != "" {
+		ctr = ctr.WithEnvVariable("VITE_DEFAULT_SERVER", serverUri)
+	}
+	return ctr.
 		WithExec([]string{"bunx", "vite", "build"}).
 		Directory("/app/dist")
 }
@@ -212,7 +221,7 @@ func (m *TabletapCi) All(
 	if _, err := m.Test(ctx, src); err != nil {
 		return "", err
 	}
-	if _, err := m.BuildClient(src).Sync(ctx); err != nil {
+	if _, err := m.BuildClient(src, "").Sync(ctx); err != nil {
 		return "", err
 	}
 	if _, err := m.BuildServer(src).Sync(ctx); err != nil {
@@ -269,7 +278,7 @@ func (m *TabletapCi) Dev(
 	persist bool,
 ) *dagger.Service {
 	wasm := m.BuildServer(src)
-	dist := m.BuildClient(src)
+	dist := m.BuildClient(src, "")
 
 	storage := "--in-memory"
 	publishData := "--delete-data=always"

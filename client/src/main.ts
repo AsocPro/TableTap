@@ -7,20 +7,26 @@ import {
 
 // The SpacetimeDB server defaults to the host the page was loaded from, so
 // opening the client from another device (e.g. a phone on the same LAN) just
-// works. It can be overridden with ?server=<host[:port]> or the field on the
-// game selection screen.
+// works. A build can bake in a different default (VITE_DEFAULT_SERVER, set by
+// `dagger -m ci call build-client --server-uri ...`, used for the cloud
+// deploy). Precedence: ?server=<host[:port]>, then the baked default, then the
+// same-host default. The field on the game selection screen overrides all.
 const DEFAULT_SERVER_PORT = 3000;
+
+function fallbackServerAddress(): string {
+    return import.meta.env.VITE_DEFAULT_SERVER || `${window.location.hostname}:${DEFAULT_SERVER_PORT}`;
+}
 
 function defaultServerAddress(): string {
     const param = new URLSearchParams(window.location.search).get("server");
     if (param) return param;
-    return `${window.location.hostname}:${DEFAULT_SERVER_PORT}`;
+    return fallbackServerAddress();
 }
 
 function normalizeServerUri(value: string): string {
     let uri = value.trim();
     if (!uri) {
-        uri = `${window.location.hostname}:${DEFAULT_SERVER_PORT}`;
+        uri = fallbackServerAddress();
     }
     if (/^https?:\/\//.test(uri)) {
         // http -> ws, https -> wss
