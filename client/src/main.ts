@@ -1,26 +1,33 @@
 import { Game } from "./game";
 import { DbConnection } from "./module_bindings";
 import {
-    allGames, allRulesets, connect, createGame, enforcementName, joinGame, leaveGame, onGames, onRulesets,
+    allGames, allRulesets, connect, createGame, defaultDatabaseName, enforcementName, FALLBACK_DATABASE_NAME,
+    joinGame, leaveGame, onGames, onRulesets,
     rulesetLabel, subscribeGames, type GameRow,
 } from "./net";
 
 // The SpacetimeDB server defaults to the host the page was loaded from, so
 // opening the client from another device (e.g. a phone on the same LAN) just
-// works. It can be overridden with ?server=<host[:port]> or the field on the
-// game selection screen.
+// works. A build can bake in a different default (VITE_DEFAULT_SERVER, set by
+// `dagger -m ci call build-client --server-uri ...`, used for the cloud
+// deploy). Precedence: ?server=<host[:port]>, then the baked default, then the
+// same-host default. The field on the game selection screen overrides all.
 const DEFAULT_SERVER_PORT = 3000;
+
+function fallbackServerAddress(): string {
+    return import.meta.env.VITE_DEFAULT_SERVER || `${window.location.hostname}:${DEFAULT_SERVER_PORT}`;
+}
 
 function defaultServerAddress(): string {
     const param = new URLSearchParams(window.location.search).get("server");
     if (param) return param;
-    return `${window.location.hostname}:${DEFAULT_SERVER_PORT}`;
+    return fallbackServerAddress();
 }
 
 function normalizeServerUri(value: string): string {
     let uri = value.trim();
     if (!uri) {
-        uri = `${window.location.hostname}:${DEFAULT_SERVER_PORT}`;
+        uri = fallbackServerAddress();
     }
     if (/^https?:\/\//.test(uri)) {
         // http -> ws, https -> wss
@@ -99,6 +106,21 @@ document.addEventListener("DOMContentLoaded", () => {
     serverInput.id = "server-input";
     serverInput.value = defaultServerAddress();
 
+    // The database the module was published under. Only worth touching when it is not the
+    // default, so it lives in a collapsed section (opened if ?db= is given).
+    const databaseInput = document.createElement("input");
+    databaseInput.type = "text";
+    databaseInput.placeholder = `Database name (${FALLBACK_DATABASE_NAME})`;
+    databaseInput.id = "database-input";
+    databaseInput.value = defaultDatabaseName();
+    databaseInput.setAttribute("aria-label", "Database name");
+    const advanced = document.createElement("details");
+    advanced.className = "advanced";
+    advanced.open = new URLSearchParams(window.location.search).has("db");
+    const advancedSummary = document.createElement("summary");
+    advancedSummary.textContent = "Advanced";
+    advanced.append(advancedSummary, databaseInput);
+
     const status = document.createElement("p");
     status.className = "status";
     status.id = "start-status";
@@ -133,7 +155,7 @@ document.addEventListener("DOMContentLoaded", () => {
     createButton.id = "create-game-btn";
     createForm.append(createName, createDescription, createRuleset, createButton);
 
-    screen.append(title, playerRow, serverInput, status, gamesTitle, gameList, createForm);
+    screen.append(title, playerRow, serverInput, advanced, status, gamesTitle, gameList, createForm);
     app.appendChild(screen);
 
     let conn: DbConnection | null = null;
@@ -281,8 +303,9 @@ document.addEventListener("DOMContentLoaded", () => {
         conn = null;
         gameList.replaceChildren();
         const serverUri = normalizeServerUri(serverInput.value);
-        if (!game) setStatus(`Connecting to ${serverUri}…`);
-        disconnect = connect(serverUri, {
+        const databaseName = databaseInput.value.trim() || defaultDatabaseName();
+        if (!game) setStatus(`Connecting to ${serverUri} (database ${databaseName})…`);
+        disconnect = connect(serverUri, databaseName, {
             onConnect: (c) => {
                 conn = c;
                 const refresh = () => {
@@ -380,10 +403,12 @@ document.addEventListener("DOMContentLoaded", () => {
         const rulesetKey = createRuleset.value || DEFAULT_RULESET_KEY;
         run((c, name) => createGame(c, gameName, createDescription.value.trim(), name, playerColor(), rulesetKey));
     });
-    serverInput.addEventListener("change", start);
-    serverInput.addEventListener("keypress", (e) => {
-        if (e.key === "Enter") serverInput.blur();
-    });
+    for (const input of [serverInput, databaseInput]) {
+        input.addEventListener("change", start);
+        input.addEventListener("keypress", (e) => {
+            if (e.key === "Enter") input.blur();
+        });
+    }
 
     start();
 });

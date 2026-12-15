@@ -1,0 +1,7 @@
+{
+  // Cloudflare Workers static-assets deploy for the TableTap client.
+  // Deployed via `dagger -m ci call publish-client` (see CLAUDE.md).
+  "name": "tabletap",
+  "compatibility_date": "2026-12-15",
+  "assets": { "directory": "./dist" }
+}

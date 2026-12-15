@@ -172,3 +172,15 @@ Nothing here blocks new feature work.
 - **The drag preview's clamp note is not redrawn by `rebuild_scene`** (rebuild shows the stored, already clamped `to` without the note until the next pointer move).
 - **`make test` runs host-target tests in the shared cargo target volume** (same lock as `build-server`), so it waits for a concurrent build and vice versa.
 - ~~**Short legs crowd the preview:** the ruler label sits 10 units above the midpoint, so on a ~1" leg it overlaps the unit and the "max 6\"" note; a remaining-allowance ring under ~1.2" is hidden under the base. Offsetting labels by the leg's direction (or a minimum offset from the base) would fix it.~~ Fixed: the labels sit beside the ghost, offset perpendicular to the leg, for every leg length.
+
+## Cloud publish (branch `cloud-publish`)
+
+### Cloud deploy never run end to end
+- **What:** `publish-server`, `publish-client`, `publish` and `verify-dns` (`ci/publish.go`, docs in `CLAUDE.md` and `docs/CLOUD_PUBLISH.md`).
+- **Status:** Written. Checked only with bad credentials (Maincloud 401, Cloudflare rejects the account, `verify-dns` fails its zone lookup). No real publish has been made.
+- **To check:** with real tokens, run `publish ... --hostname tabletap.asoc.pro`. Confirm Maincloud publish, the worker deploy, `verify-dns` passing, and that the page at `https://tabletap.asoc.pro` connects to Maincloud and can create a game.
+- **Not yet covered:** `verify-dns` success path and its "zone not found" message (need a real token); whether Workers custom-domain DNS records appear in the DNS-records API (the check treats a missing record as informational).
+
+### Later: GitHub Actions and data persistence
+- Run `publish` from GitHub Actions once the data-persistence work is done. The Dagger functions are the same code CI would call.
+- Persistence/backup/migration of the Maincloud database is not designed yet. The publish already refuses to delete data by default.
