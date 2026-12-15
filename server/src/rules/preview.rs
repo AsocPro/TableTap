@@ -1,0 +1,126 @@
+//! Feedback shapes for previews (RULESET_GUIDE §3.7): verdict colours, range rings, rulers,
+//! ghosts and LOS lines. Builders only: each returns `engine::scene::ShapeSpec` values and writes
+//! nothing; the ruleset's `project.rs` passes them to the `engine::scene` writers. Positions are
+//! board units; label text comes from the caller.
+
+use super::geom::{midpoint, Pt};
+use crate::engine::scene::ShapeSpec;
+use crate::engine::types::{Point2, ShapeKind, TextAlign, TextBaseline, Verdict};
+
+pub const ALLOW_COLOR: &str = "#2ecc71";
+pub const WARN_COLOR: &str = "#f39c12";
+pub const DENY_COLOR: &str = "#e74c3c";
+
+/// Green / amber / red for Allow / Warn / Deny.
+pub fn verdict_color(v: &Verdict) -> &'static str {
+    match v {
+        Verdict::Allow => ALLOW_COLOR,
+        Verdict::Warn(_) => WARN_COLOR,
+        Verdict::Deny(_) => DENY_COLOR,
+    }
+}
+
+/// The verdict's reason ("" for Allow).
+pub fn verdict_reason(v: &Verdict) -> &str {
+    match v {
+        Verdict::Allow => "",
+        Verdict::Warn(r) | Verdict::Deny(r) => r,
+    }
+}
+
+/// Text at (x, y), left/alphabetic; `size` is the font height.
+pub fn text_at(text: &str, x: f32, y: f32, size: f32, fill: &str) -> ShapeSpec {
+    let mut s = ShapeSpec::new(ShapeKind::Text, x, y);
+    s.text = text.to_string();
+    s.h = size;
+    s.fill = fill.to_string();
+    s
+}
+
+/// Text centred on (x, y), horizontally and vertically.
+pub fn centred_text(text: &str, x: f32, y: f32, size: f32, fill: &str) -> ShapeSpec {
+    let mut s = text_at(text, x, y, size, fill);
+    s.align = TextAlign::Center;
+    s.baseline = TextBaseline::Middle;
+    s
+}
+
+/// Text beside a circle (centre `c`, radius `r`), vertically centred on `y`: to the right of the
+/// circle, or, when the circle is in the right half of the board, right-aligned to its left, so
+/// the text runs towards the middle of the board and stays on it without measuring.
+pub fn text_beside(text: &str, c: Pt, r: f32, y: f32, size: f32, fill: &str, board_w: f32) -> ShapeSpec {
+    let right_half = c.x > board_w / 2.0;
+    let x = if right_half { c.x - r - 4.0 } else { c.x + r + 4.0 };
+    let mut s = text_at(text, x, y, size, fill);
+    s.align = if right_half { TextAlign::Right } else { TextAlign::Left };
+    s.baseline = TextBaseline::Middle;
+    s
+}
+
+/// An unfilled circle outline.
+pub fn ring(c: Pt, radius: f32, stroke: &str, width: f32, opacity: f32) -> ShapeSpec {
+    let mut s = ShapeSpec::new(ShapeKind::Circle, c.x, c.y);
+    s.w = 2.0 * radius;
+    s.h = 2.0 * radius;
+    s.stroke = stroke.to_string();
+    s.stroke_width = width;
+    s.opacity = opacity;
+    s
+}
+
+/// A dashed ring at a range (`dash` = dash and gap length in board units).
+pub fn range_ring(c: Pt, radius: f32, stroke: &str, width: f32, opacity: f32, dash: f32) -> ShapeSpec {
+    let mut s = ring(c, radius, stroke, width, opacity);
+    s.stroke_dash = dash;
+    s
+}
+
+/// A straight line from `a` to `b`.
+pub fn line(a: Pt, b: Pt, stroke: &str, width: f32) -> ShapeSpec {
+    let mut s = ShapeSpec::new(ShapeKind::Line, a.x, a.y);
+    s.points = vec![Point2 { x: 0.0, y: 0.0 }, Point2 { x: b.x - a.x, y: b.y - a.y }];
+    s.stroke = stroke.to_string();
+    s.stroke_width = width;
+    s
+}
+
+/// A ruler: a line from `a` to `b` and `label` centred 10 units above its midpoint.
+pub fn ruler(a: Pt, b: Pt, label: &str, color: &str, size: f32) -> [ShapeSpec; 2] {
+    let mid = midpoint(a, b);
+    [line(a, b, color, 2.0), centred_text(label, mid.x, mid.y - 10.0, size, color)]
+}
+
+/// A translucent filled circle where a piece would end up.
+pub fn ghost(c: Pt, radius: f32, color: &str) -> ShapeSpec {
+    let mut s = ring(c, radius, color, 2.0, 0.6);
+    s.fill = color.to_string();
+    s
+}
+
+/// A sight line from `a` to a target base (centre `b`, radius `target_r`) with `label` beside the
+/// target, level with its top.
+pub fn los_line(a: Pt, b: Pt, target_r: f32, label: &str, color: &str, size: f32, board_w: f32) -> [ShapeSpec; 2] {
+    [line(a, b, color, 2.0), text_beside(label, b, target_r, b.y - target_r, size, color, board_w)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::geom::pt;
+    use super::*;
+
+    #[test]
+    fn colours_and_shapes() {
+        assert_eq!(verdict_color(&Verdict::Warn("x".into())), WARN_COLOR);
+        assert_eq!(verdict_reason(&Verdict::Allow), "");
+        let r = range_ring(pt(10.0, 20.0), 60.0, "#000", 1.5, 0.6, 4.0);
+        assert_eq!((r.w, r.h, r.stroke_dash, r.fill.as_str()), (120.0, 120.0, 4.0, ""));
+        let [l, t] = ruler(pt(0.0, 0.0), pt(40.0, 30.0), "5.0\"", ALLOW_COLOR, 12.0);
+        assert_eq!(l.points[1], Point2 { x: 40.0, y: 30.0 });
+        assert_eq!((t.x, t.y, t.align, t.baseline), (20.0, 5.0, TextAlign::Center, TextBaseline::Middle));
+        assert!(r.validate().is_ok() && l.validate().is_ok() && t.validate().is_ok());
+        let g = ghost(pt(5.0, 5.0), 12.0, DENY_COLOR);
+        assert_eq!((g.fill.as_str(), g.opacity), (DENY_COLOR, 0.6));
+        let [_, label] = los_line(pt(0.0, 0.0), pt(540.0, 100.0), 12.0, "x", DENY_COLOR, 12.0, 600.0);
+        assert_eq!((label.x, label.y, label.align), (524.0, 88.0, TextAlign::Right));
+    }
+}
