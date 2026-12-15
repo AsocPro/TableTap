@@ -1,0 +1,202 @@
+//! Rules R1–R10 (docs/rulesets/TESTBED.md, "Rules"). `verdict` is a pure function of a loaded
+//! `World` and a parsed `Act`; `Ruleset::judge`, the drag preview and the attack LOS preview all
+//! call it, so what a player sees while dragging is what the gate decides on drop.
+
+use serde::{Deserialize, Serialize};
+use spacetimedb::{Identity, ReducerContext};
+
+use super::rules::{self, pt, Pt, Rect};
+use super::tables::*;
+use super::{ATTACK_ACTION, END_ACTION, MOVE_ACTION, SCALE};
+use crate::engine::tables::Game;
+use crate::engine::types::{Proposal, Verdict};
+
+/// `testbed.move` args.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MoveArgs {
+    pub unit: u64,
+    pub from_x: f32,
+    pub from_y: f32,
+    pub to_x: f32,
+    pub to_y: f32,
+}
+
+/// `testbed.attack` args.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AttackArgs {
+    pub attacker: u64,
+    pub target: u64,
+}
+
+/// The state the rules read, loaded once per judgement.
+pub struct World {
+    pub settings: TestbedSettings,
+    pub turn: TestbedTurn,
+    pub units: Vec<TestbedUnit>,
+    pub terrain: Vec<TestbedTerrain>,
+    pub board_w: f32,
+    pub board_h: f32,
+}
+
+/// The default settings (TESTBED.md "State").
+pub fn default_settings(game_id: u64) -> TestbedSettings {
+    TestbedSettings { game_id, move_in: 6.0, range_in: 24.0, quality: 4, attacks: 2, wounds: 3 }
+}
+
+impl World {
+    pub fn load(ctx: &ReducerContext, game: &Game) -> World {
+        let settings = ctx.db.testbed_settings().game_id().find(game.id).unwrap_or_else(|| default_settings(game.id));
+        let turn = ctx
+            .db
+            .testbed_turn()
+            .game_id()
+            .find(game.id)
+            .unwrap_or(TestbedTurn { game_id: game.id, round: 1, active_seat: 0, active_unit: None });
+        let mut units: Vec<TestbedUnit> = ctx.db.testbed_unit().game_id().filter(&game.id).collect();
+        units.sort_by_key(|u| u.id);
+        let mut terrain: Vec<TestbedTerrain> = ctx.db.testbed_terrain().game_id().filter(&game.id).collect();
+        terrain.sort_by_key(|t| t.id);
+        World { settings, turn, units, terrain, board_w: game.board_w, board_h: game.board_h }
+    }
+
+    pub fn unit(&self, id: u64) -> Option<&TestbedUnit> {
+        self.units.iter().find(|u| u.id == id)
+    }
+
+    fn unit_name(&self, id: u64) -> String {
+        self.unit(id).map_or_else(|| format!("unit {}", id), |u| u.name.clone())
+    }
+}
+
+pub fn centre(u: &TestbedUnit) -> Pt {
+    pt(u.x, u.y)
+}
+
+pub fn rect(t: &TestbedTerrain) -> Rect {
+    Rect { x: t.x, y: t.y, w: t.w, h: t.h }
+}
+
+/// A move's length in inches from the unit's current centre.
+pub fn move_inches(u: &TestbedUnit, to: Pt) -> f32 {
+    rules::to_inches(rules::distance(centre(u), to), SCALE)
+}
+
+/// What a proposal asks for, parsed. `Other` covers actions with no rules (tool, settings,
+/// reset) and malformed args (which `on_invoke` rejects).
+pub enum Act {
+    Move { unit: u64, to: Pt },
+    Attack { attacker: u64, target: u64 },
+    End,
+    Other,
+}
+
+pub fn parse(pr: &Proposal) -> Act {
+    match pr.action_id.as_str() {
+        MOVE_ACTION => match serde_json::from_str::<MoveArgs>(&pr.args_json) {
+            Ok(a) => Act::Move { unit: a.unit, to: pt(a.to_x, a.to_y) },
+            Err(_) => Act::Other,
+        },
+        ATTACK_ACTION => match serde_json::from_str::<AttackArgs>(&pr.args_json) {
+            Ok(a) => Act::Attack { attacker: a.attacker, target: a.target },
+            Err(_) => Act::Other,
+        },
+        END_ACTION => Act::End,
+        _ => Act::Other,
+    }
+}
+
+/// R1–R3: may `actor` start or continue an activation with `u`?
+fn may_activate(w: &World, actor: Identity, u: &TestbedUnit) -> Result<(), String> {
+    if u.owner != actor {
+        return Err("Not your unit".to_string()); // R1
+    }
+    if u.seat != w.turn.active_seat {
+        return Err("Not your turn".to_string()); // R2
+    }
+    if u.activated {
+        return Err(format!("{} has already activated", u.name)); // R3
+    }
+    match w.turn.active_unit {
+        Some(active) if active != u.id => Err(format!("Finish {}'s activation first", w.unit_name(active))), // R3
+        _ => Ok(()),
+    }
+}
+
+/// The rules for a move of `u` to `to` (R1–R6). Deny rules first, then the Rush warning.
+pub fn judge_move(w: &World, actor: Identity, u: &TestbedUnit, to: Pt) -> Verdict {
+    if let Err(reason) = may_activate(w, actor, u) {
+        return Verdict::Deny(reason);
+    }
+    if w.turn.active_unit == Some(u.id) {
+        // Deviation (TESTBED.md "Server implementation notes"): one move per activation.
+        return Verdict::Deny(format!("{} has already moved this activation", u.name));
+    }
+    let d = move_inches(u, to);
+    let max = w.settings.move_in;
+    if d > 2.0 * max {
+        return Verdict::Deny(format!("Too far: {} (max {})", rules::fmt_inches(d), rules::fmt_limit(2.0 * max))); // R5
+    }
+    // R6: the swept path against blocking terrain, then the destination.
+    if let Some(t) = w
+        .terrain
+        .iter()
+        .find(|t| t.blocks_movement && rules::swept_circle_hits_rect(centre(u), to, u.radius, rect(t)))
+    {
+        return Verdict::Deny(format!("Path blocked by {}", t.name));
+    }
+    if let Some(other) = w.units.iter().find(|o| o.id != u.id && rules::circles_overlap(to, u.radius, centre(o), o.radius)) {
+        return Verdict::Deny(format!("Path blocked by {}", other.name));
+    }
+    if !rules::circle_on_board(to, u.radius, w.board_w, w.board_h) {
+        return Verdict::Deny("Path blocked by the board edge".to_string());
+    }
+    if d > max {
+        return Verdict::Warn(format!("Rush: {} can't attack this activation", u.name)); // R4
+    }
+    Verdict::Allow
+}
+
+/// The rules for an attack (R1–R3, R7–R10).
+pub fn judge_attack(w: &World, actor: Identity, a: &TestbedUnit, t: &TestbedUnit) -> Verdict {
+    if let Err(reason) = may_activate(w, actor, a) {
+        return Verdict::Deny(reason);
+    }
+    if a.rushed {
+        return Verdict::Deny(format!("{} rushed this activation", a.name)); // R7
+    }
+    if t.owner == a.owner || t.id == a.id {
+        return Verdict::Deny("Can't attack your own unit".to_string()); // R10
+    }
+    let d = rules::to_inches(rules::distance(centre(a), centre(t)), SCALE);
+    if d > w.settings.range_in {
+        return Verdict::Deny(format!("Out of range: {} (max {})", rules::fmt_inches(d), rules::fmt_limit(w.settings.range_in))); // R8
+    }
+    if let Some(block) = w.terrain.iter().find(|x| x.blocks_los && rules::segment_hits_rect(centre(a), centre(t), rect(x))) {
+        return Verdict::Deny(format!("No line of sight ({})", block.name)); // R9
+    }
+    Verdict::Allow
+}
+
+/// `Ruleset::judge` on a loaded world. Missing units and malformed args are allowed here and
+/// rejected by `on_invoke` (deny only when sure).
+pub fn verdict(w: &World, actor: Identity, act: &Act) -> Verdict {
+    match act {
+        Act::Move { unit, to } => match w.unit(*unit) {
+            Some(u) => judge_move(w, actor, u, *to),
+            None => Verdict::Allow,
+        },
+        Act::Attack { attacker, target } => match (w.unit(*attacker), w.unit(*target)) {
+            (Some(a), Some(t)) => judge_attack(w, actor, a, t),
+            _ => Verdict::Allow,
+        },
+        Act::End => match w.turn.active_unit.and_then(|id| w.unit(id)) {
+            Some(u) if u.owner != actor => Verdict::Deny("Not your unit".to_string()),
+            Some(_) => Verdict::Allow,
+            // No activation: spectators are refused as for any other action; a seated player
+            // gets on_invoke's error.
+            None if !w.units.iter().any(|u| u.owner == actor) => Verdict::Deny("Not your unit".to_string()),
+            None => Verdict::Allow,
+        },
+        Act::Other => Verdict::Allow,
+    }
+}

@@ -1,6 +1,7 @@
 //! The `Ruleset` trait, dispatch by `RulesetKind`, and the `ruleset_info` rows.
 //!
-//! This file and `tables.rs` are the only engine files allowed to name None-ruleset items.
+//! This file and `tables.rs` are the only engine files allowed to name None-ruleset items, and
+//! this file (the dispatch) the only one allowed to name other rulesets.
 
 use spacetimedb::{ConnectionId, ReducerContext, Table};
 
@@ -38,17 +39,23 @@ pub trait Ruleset: Sync {
     fn judge(&self, _ctx: &ReducerContext, _game: &Game, _p: &Player, _pr: &Proposal) -> Verdict {
         Verdict::Allow
     }
+    /// The human summary of a proposal that `invoke` builds from a widget (shown in override
+    /// requests and logs). `None` = use the widget label.
+    fn summarize(&self, _ctx: &ReducerContext, _game: &Game, _p: &Player, _action_id: &str, _args_json: &str) -> Option<String> {
+        None
+    }
     /// No scheduler yet; nothing calls this.
     fn on_tick(&self, _ctx: &ReducerContext, _game: &Game) -> Result<(), String> {
         Ok(())
     }
 }
 
-pub const ALL_RULESETS: &[RulesetKind] = &[RulesetKind::None];
+pub const ALL_RULESETS: &[RulesetKind] = &[RulesetKind::None, RulesetKind::Testbed];
 
 pub fn ruleset(kind: RulesetKind) -> &'static dyn Ruleset {
     match kind {
         RulesetKind::None => &crate::rulesets::none::NONE,
+        RulesetKind::Testbed => &crate::rulesets::testbed::TESTBED,
     }
 }
 

@@ -23,8 +23,8 @@ const CASE_CONVERSION_POLICY: CaseConversionPolicy = CaseConversionPolicy::None;
 #[spacetimedb::reducer(init)]
 pub fn init(ctx: &ReducerContext) -> Result<(), String> {
     sync_ruleset_info(ctx);
-    // Seed each game under the id the auto_inc column actually assigned (1 and 2). The module
-    // owns them; anyone can join_game them.
+    // Seed each game under the id the auto_inc column actually assigned (1 and 2, then 3 below).
+    // The module owns them; anyone can join_game them.
     for (name, description) in [("Game 1", "Description 1"), ("Game 2", "Description 2")] {
         let game = ctx.db.games().insert(Game {
             id: 0,
@@ -43,6 +43,22 @@ pub fn init(ctx: &ReducerContext) -> Result<(), String> {
         rulesets::none::seed::seed_demo(ctx, game.id)?;
         rulesets::none::NONE.setup(ctx, &game)?;
     }
+    // Game 3: a Testbed game (docs/rulesets/TESTBED.md "Seeding"). The module owns it, so nobody
+    // sees its owner-only Settings panel; test that in a game a player creates. `init` runs only
+    // on a fresh database, so upgraded databases do not get it.
+    let testbed = ctx.db.games().insert(Game {
+        id: 0,
+        name: "Game 3".to_string(),
+        description: "Testbed".to_string(),
+        owner: ctx.database_identity(),
+        created_at: ctx.timestamp,
+        ruleset: RulesetKind::Testbed,
+        enforcement: rulesets::testbed::TESTBED.default_enforcement(),
+        board_w: DEFAULT_BOARD_W,
+        board_h: DEFAULT_BOARD_H,
+        background: DEFAULT_BACKGROUND.to_string(),
+    });
+    rulesets::testbed::TESTBED.setup(ctx, &testbed)?;
     Ok(())
 }
 

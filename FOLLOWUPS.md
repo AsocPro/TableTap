@@ -127,3 +127,26 @@ Nothing here blocks new feature work.
 - Old step-3/4 `action` rows (chat, dice, overrides) are not shown any more: the client reads only `log_entry`, which starts empty for games from before step 5.
 - `AppLayout` keeps the first tab active until the user clicks a tab, so the server panels (which arrive after the built-in tabs) become the default tab, as Setup was before.
 - `formSchema.check.ts` is the only automated client check; run it with `node client/src/__checks__/formSchema.check.ts` (Node ≥ 22.18). It is not part of `make all`.
+
+## Server follow-ups from `testbed`
+
+### 20. Engine gaps found by the Testbed ruleset (RULESET_GUIDE §5)
+- No reducer runs `rebuild_scene`/`rebuild_ui` on demand; Testbed's acceptance check 7 reaches them through the owner's `testbed.reset`. An owner-only `rebuild_game(game_id)` would make idempotency checkable for every ruleset.
+- `ui_shape` is keyed by viewer identity. Two tabs of one identity share previews, and `on_release` of one tab deletes the other tab's preview of the same entity. Keying previews by connection would need a column (append with `#[default]`) and a `my_ui_shape` filter change.
+- `join_game` on an existing player (rename/recolor) calls no ruleset hook, so Testbed unit colours update only on the next `on_join` (leave + rejoin).
+- Text widgets collapse newlines (Testbed uses one Text widget per rule line); Text shapes have no alignment (labels are centred by an estimated width); strokes cannot be dashed.
+- `init` seeds games only on a fresh database: upgraded databases get the Testbed ruleset (via `ruleset_info`) but no Game 3.
+
+### 21. Testbed details to revisit
+- Game 3 is owned by the module, so nobody sees its owner-only Settings panel or can reset it; test those in a game a player creates.
+- One move per activation is a server choice beyond the spec (TESTBED.md "Server implementation notes" 1).
+- An approved override of a move sets `active_unit` to that unit even if another unit was mid-activation; the other unit's activation is then abandoned without being marked activated (replays bypass `judge` by design).
+- Check 8 (upgrade) was run by publishing over HTTP (`PUT /v1/database/<name>`, same standalone v2.18.0) to a separate database, not with the CLI and not against a `make dev PERSIST=1` volume.
+
+## Client follow-ups from the Testbed browser gate
+
+### 22. Testbed in the browser (docs/rulesets/TESTBED.md "Client / E2E notes")
+- Text shapes have no alignment or measuring, so Testbed places labels by an estimated width (centred unit labels, labels flipped to stay on the board). A `Text` alignment column (append with `#[default]`), or measuring on the client, would make labels exact for every ruleset. A flipped label can overlap terrain.
+- The override banner is inserted above the board, so the board moves down while a banner shows (and back when it goes). An overlay or a fixed-height banner area would keep the board still under a drag.
+- The Game panel is tall (one Text widget per rule line); on a phone End activation is below the fold. A collapsible section or a multi-line Text widget (FOLLOWUPS #20) would shorten it.
+- Not exercised in the browser: Assisted mode, Cancel mid-drag (pointercancel / blur), two tabs of one identity, a spectator trying to act.
