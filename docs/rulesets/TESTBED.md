@@ -34,9 +34,9 @@ These columns use the `core.*` property names (RULESET_GUIDE §3.12).
 
 - `testbed_settings`: PK `game_id`; `move_in: f32` (6), `range_in: f32` (24), `quality: u8` (4, a hit on a d6 roll ≥ quality), `attacks: u8` (2), `wounds: u8` (3).
 - `testbed_seat`: one row per seated player: `game_id`, `identity`, `seat: u8` (0 or 1). Index on `game_id`.
-- `testbed_unit`: `id` auto-inc (this is the scene `entity`), `game_id` (indexed), `owner: Identity`, `seat: u8`, `name` (`"A1".."A3"`, `"B1".."B3"`), `x`, `y` (centre, f32), `radius: f32` (12), `wounds_left: u8`, `activated: bool`, `rushed: bool`.
+- `testbed_unit`: `id` auto-inc (this is the scene `entity`), `game_id` (indexed), `owner: Identity`, `seat: u8`, `name` (`"A1".."A3"`, `"B1".."B3"`), `x`, `y` (centre, f32), `radius: f32` (12), `wounds_left: u8`, `activated: bool`, `rushed: bool`, then `color` and, appended on `rules-lib`, `moved_in: f32` (default 0: inches moved in the current activation, the sum of its legs).
 - `testbed_terrain`: `id`, `game_id` (indexed), `name`, `x`, `y`, `w`, `h`, `blocks_movement`, `blocks_los`, `fill`, `opacity`.
-- `testbed_turn`: PK `game_id`; `round: u32` (starts at 1), `active_seat: u8`, `active_unit: Option<u64>` (the unit mid-activation).
+- `testbed_turn`: PK `game_id`; `round: u32` (starts at 1), `active_seat: u8`, `active_unit: Option<u64>` (the unit mid-activation), appended on `rules-lib` `rush_declared: bool` (default false: the Rush button; applies to `active_unit`, or with no activation in progress to the next unit the active seat moves).
 - `testbed_drag`: PK `connection_id`; `game_id`, `identity`, `unit_id` (unique), `grab_dx`, `grab_dy`, `to_x`, `to_y` (the previewed destination).
 - `testbed_attacker`: PK `connection_id`; `game_id`, `identity`, `unit_id`. This is the attacker chosen with the Attack tool.
 
@@ -52,21 +52,24 @@ These columns use the `core.*` property names (RULESET_GUIDE §3.12).
 
 ## Rules (each maps to an engine path)
 
-All rules live in `judge`, which is a pure function of the state and the proposal. Live previews call the same function (RULESET_GUIDE §3.4).
+All rules live in `judge`, which is a pure function of the state and the proposal. Live previews call the same function (RULESET_GUIDE §3.4). Measurement, path/LOS checks, the movement allowance, turn order, dice and preview shapes come from the shared rules library (`docs/RULES_LIBRARY.md`).
+
+**Moves are multi-leg.** A unit may move several times (legs) in one activation; each leg is a separate drag. The allowance applies to the **total** of the activation's legs (`moved_in` + this leg); the path rule R6 applies to each leg. Without a declared Rush the allowance is `move_in`, extendable to 2×`move_in` with the R4 warning; with Rush declared it is 2×`move_in` with no warning. In **Strict** a drag is clamped to the remaining allowance, terrain and board (see Pointer handling), so R4/R5/R6-terrain/R6-edge are only reachable as verdicts in Assisted, Off previews and replays.
 
 | # | Rule | Verdict | Engine path | OPR need |
 |---|---|---|---|---|
 | R1 | Acting with a unit you don't own | Deny "Not your unit" | Deny → Draft → override approve/reject | Unit ownership |
 | R2 | Acting when it isn't your seat's turn | Deny "Not your turn" | Turn state in judge | Alternating activations |
 | R3 | Acting with an activated unit, or with a different unit while `active_unit` is set | Deny "A1 has already activated" / "Finish A2's activation first" | Activation state | Activations |
-| R4 | Move distance d (inches, straight line from the current centre): d ≤ `move_in` is fine; `move_in` < d ≤ 2×`move_in` | Allow / Warn "Rush: A1 can't attack this activation" | Warn path; Assisted logs it | Advance / Rush |
-| R5 | d > 2×`move_in` | Deny "Too far: 14.2\" (max 12\")" | Deny with numbers in the reason | Max move |
-| R6 | The straight path, swept by the unit's radius, crosses `blocks_movement` terrain, or the destination overlaps another unit or leaves the board | Deny "Path blocked by Wall" | Path check (fixes the "fast drag tunnels through walls" problem, because the whole segment is checked) | Terrain / base contact |
-| R7 | Attacking after rushing | Deny "A1 rushed this activation" | State set by an earlier action | Rush → no shooting |
+| R4 | Total T = `moved_in` + this leg (inches; each leg a straight line from the current centre). No Rush declared: T ≤ `move_in` is fine; `move_in` < T ≤ 2×`move_in` warns. Rush declared: T ≤ 2×`move_in` is fine | Allow / Warn "Rush: A1 can't attack this activation" | Warn path; Assisted logs it | Advance / Rush |
+| R5 | T > 2×`move_in` | Deny "Too far: 13.4\" total (max 12\")" | Deny with numbers in the reason | Max move |
+| R6 | This leg's straight path, swept by the unit's radius, crosses `blocks_movement` terrain, or its destination overlaps another unit or leaves the board | Deny "Path blocked by Wall" | Path check (fixes the "fast drag tunnels through walls" problem, because the whole segment is checked) | Terrain / base contact |
+| R7 | Attacking with a unit that rushed: Rush declared for it, or its total past `move_in` | Deny "A1 rushed this activation" | State set by an earlier action | Rush → no shooting |
 | R8 | Attack target farther than `range_in` (centre to centre) | Deny "Out of range: 26.0\" (max 24\")" | Measurement | Weapon range |
 | R9 | Line of sight (the segment between centres) crosses `blocks_los` terrain | Deny "No line of sight (Ruin)" | LOS check | LOS / cover |
 | R10 | Attacking your own unit | Deny "Can't attack your own unit" | | |
 | R11 | Spectators can see owner-only settings | not shown | `Audience::Owner` | Game setup |
+| Rush | Pressing Rush: not the active unit's owner (or, with no activation, owning no unit / not the active seat); cancelling once the total is past `move_in` | Deny "Not your unit" / "Not your turn" / "A1 has already moved more than 6\"" | Button action judged; Deny → Draft | Declared actions |
 
 The R6 overlap and board checks are part of the rules, so Off mode skips them too. Under Off, a unit can be dropped anywhere on the board. Nothing is ever placed off the board: `on_invoke` always clamps to it.
 
@@ -76,7 +79,8 @@ Every action goes through `gate`, then `on_invoke`. Every `on_invoke` arm re-val
 
 | action_id | From | args_json | Summary text | Effect in `on_invoke` |
 |---|---|---|---|---|
-| `testbed.move` | Pointer Up after a drag | `{unit, from_x, from_y, to_x, to_y}` | `Move A1 7.2" (max 6")` | Err if the unit is gone or not at `from` (±0.5). Otherwise move it, set `active_unit` to it, and set `rushed` if d > `move_in`. Log `Action`. |
+| `testbed.move` | Pointer Up after a drag (one leg) | `{unit, from_x, from_y, to_x, to_y, used_in}` | `Move A1 3.0" (total 6.0" / 6")` (leg, total, limit of the declared mode) | Err "A1 has moved since this was proposed" if the unit is gone, not at `from` (±0.5) or its `moved_in` is not `used_in` (±0.01, so a stale approval can't push the total past what was approved). Otherwise move it, add the leg to the stored `moved_in`, set `active_unit` to it, and set `rushed` if the total > `move_in`. Log `Action` (leg and total). |
+| `testbed.rush` | Button "Rush: off" / "Rush: on" | `{"on": true}` / `{"on": false}` (the button's args follow its state) | `Declare a rush (A1)` / `Cancel the rush (A1)` | Set `rush_declared`; no-op if already so. Update the button in place. Log `Action`. |
 | `testbed.attack` | Attack tool: click your attacker, then click a target | `{attacker, target}` | `A1 attacks B2 (18.3")` | Err if either unit is gone. Roll `attacks` d6 with `ctx.rng()`; each die ≥ `quality` is a hit and takes one wound. Log `Roll`: `A1 attacks B2: [5, 2] → 1 hit, B2 2/3`. A unit at 0 wounds is removed (log `Action`). Then end the activation and set the tool to `""`. |
 | `testbed.end` | Button "End activation" | `{}` | `End A1's activation` | Err if no `active_unit`. End the activation (below). |
 | `testbed.tool` | Toggle "Attack" | `{"tool": "attack"}` | | Toggle `player.tool` and clear this connection's `testbed_attacker`. Not judged; returns Allow. |
@@ -84,22 +88,23 @@ Every action goes through `gate`, then `on_invoke`. Every `on_invoke` arm re-val
 | `testbed.reset` | Owner button (confirm) | `{}` | `Reset the game` | Units back to their start positions with full wounds, round 1, seat 0 to act, drags and attackers cleared. Judge: Allow. |
 
 **Ending an activation:**
-1. Mark the active unit `activated`, clear `rushed`, and set `active_unit = None`.
+1. Mark the active unit `activated`, clear `rushed` and `moved_in`, set `active_unit = None`, and clear `rush_declared`.
 2. Pass the turn to the other seat if it has an unactivated unit. Otherwise the turn stays with this seat.
 3. If no unit is left unactivated, start a new round: increment `round`, clear every `activated`, set `active_seat = 0`, and log `System` "Round N".
 
-A move doesn't end the activation, so a unit can move and then attack. An attack, or the End activation button, ends it.
+A move doesn't end the activation, so a unit can move (in several legs) and then attack, unless it rushed (R7). An attack, or the End activation button, ends it. `testbed.reset` also clears `moved_in` (new units) and `rush_declared`.
 
 ## Pointer handling
 
 `p.tool == ""` (drag to move):
 - **Down on a unit** (`hit.layer_key == "units"`): create `testbed_drag` with the grab offset. Down on anything else does nothing. Ownership and turn are not checked at Down: the preview shows the verdict.
-- **Move with a drag:** set `to = pointer − grab`, clamped to the board. The unit itself does not move. Project, to the dragger only:
+- **Move with a drag:** set `to = pointer − grab`, clamped to the board. **In Strict,** `to` is then clamped along the drag by `rules::movement::clamp_move`: to the remaining allowance of the declared mode (`move_in` − `moved_in`, or 2×`move_in` − `moved_in` with Rush), just before the first `blocks_movement` terrain, and inside the board (other units are not considered; R6 still denies ending on one). Assisted and Off leave the drag open. The unit itself does not move. Project, to the dragger only:
   - a ghost circle at `to`;
-  - a ruler line from the unit to `to`, labelled with the distance in inches;
-  - range rings at `move_in` and 2×`move_in` around the unit's current centre;
+  - a ruler line from the unit to `to`, labelled with the leg and the total (`3.0" (total 6.0" / 6")`);
+  - in Strict, when the drag was cut short, a note above the ruler label: `max 6"`, `stopped at Wall`, `stopped at the board edge`;
+  - dashed range rings at the **remaining** normal and rush allowance around the unit's current centre (one ring with Rush declared; a used-up ring is not drawn);
   - colours from `judge(testbed.move)`: green `#2ecc71` for Allow, amber `#f39c12` for Warn, red `#e74c3c` for Deny. The reason is drawn as text next to the ghost.
-- **Up with a drag:** delete the drag and its ui shapes. If `to` is within 0.5 board units of the unit's centre, nothing happens (a click). Otherwise build the `testbed.move` proposal and call `gate`. On `Proceed`, call `on_invoke`.
+- **Up with a drag:** delete the drag and its ui shapes. `to` is computed as for Move (clamped in Strict, so the drop commits the clamped point). If `to` is within 0.5 board units of the unit's centre, nothing happens (a click, or a Strict drag with nothing left). Otherwise build the `testbed.move` proposal and call `gate` (so R1–R3 and R6 overlap can still Deny into a Draft). On `Proceed`, call `on_invoke`.
 - **Cancel:** delete the drag and its ui shapes. Nothing is proposed.
 
 `p.tool == "attack"`:
@@ -122,6 +127,7 @@ A move doesn't end the activation, so a unit can move and then attack. An attack
   - Text `Round 2 · Turn: <player name> (seat A)`;
   - a collapsible Text section "Rules (R1–R10)" (`WidgetSpec::section`), one rule per line, closed at first;
   - Toggle "Attack" (tool `attack`);
+  - Button "Rush: off" / "Rush: on" (`testbed.rush`, help "Declare before or during a move: 2× Move, no attack."), label and args updated in place with `engine::ui::set_widget_label`;
   - Button "End activation" (Primary).
 - **Panel "Settings"** (`Audience::Owner`):
   - Form with `move_in` 1–12, `range_in` 6–36, `quality` 2–6, `attacks` 1–6 and `wounds` 1–5, all integers;
@@ -162,7 +168,7 @@ When the gate passes, update RULESET_GUIDE.md: set the status column entries Tes
 
 Built on branch `testbed` (`server/src/rulesets/testbed/`). Where the spec was ambiguous or incomplete, these are the choices made:
 
-1. **One move per activation.** A unit that already moved this activation (it is the `active_unit`) is denied another move: "A1 has already moved this activation" (an R3 variant). Without it, a unit could chain 6" moves and never trigger R4/R5.
+1. ~~**One move per activation.** A unit that already moved this activation (it is the `active_unit`) is denied another move: "A1 has already moved this activation" (an R3 variant). Without it, a unit could chain 6" moves and never trigger R4/R5.~~ **Replaced 2026-12-14 (owner request, branch `rules-lib`) by multi-leg moves:** a move can be split into legs (e.g. two 3" legs around a corner) as long as the activation's total stays within the allowance; `moved_in` tracks the total, so chaining legs still hits R4/R5.
 2. **R6 reasons.** Terrain: "Path blocked by Wall" (the terrain's name). Destination overlapping a unit: "Path blocked by B1". Base leaving the board: "Path blocked by the board edge". Deny rules are checked in the order R1, R2, R3, R5, R6, then the R4 warning; for attacks R1, R2, R3, R7, R10, R8, R9.
 3. **Attack tool clicks.** With no attacker chosen, Down on your own unit chooses it; Down on anyone else's unit does nothing. With an attacker chosen, Down on **any other unit, your own included**, proposes the attack (so R10 is reachable); Down on the attacker itself or on empty board clears the choice. The choice is cleared after every proposal, whatever the verdict.
 4. **Extra columns.** `testbed_seat` has an auto-inc `id` primary key. `testbed_unit` has a `color` column (the owner's `player.color` when handed out, refreshed when the owner rejoins), so the projection does not depend on the owner's `player` row, which is deleted on leave. A player who only renames/recolors with `join_game` (no `on_join`) keeps the old unit colour until they leave and rejoin.
@@ -221,3 +227,14 @@ Generic features closed the gaps listed under "Left as is" above: Text shapes ga
 Same browser gate, updated: **105/105 passed, no console errors or warnings.** New or changed checks: unit labels drawn with `textAlign` `center` / `textBaseline` `middle` at the unit centre (both browsers), terrain names `center`/`top`, ruler `center`/`middle` at the ruler midpoint, the Rush reason `left`/`middle` at x = ghost + r + 4, the out-of-range LOS label next to the right edge `right`-aligned at x = target − r − 4 and fully on the board; range rings stroked with line dash `4,4`, ruler and ghost solid; the rules are one closed `<details>` "Rules (R1–R10)" whose body has 10 lines (`white-space: pre-line`, ≥ 10 rendered lines when opened); the Game panel has 4 widgets; while a Draft banner shows the board's bounding box is unchanged, the banner sits at the top of `.board-area` (absolute), its button is the element under its own centre, and the board below the banner still receives pointer input (the cursor row follows to (300, 300)); on mobile End activation is visible without scrolling, an R1 Draft banner fits the width with hittable buttons without moving the board, and Dismiss works. Game 1 (None): draw calls are identical before and after (apart from `textAlign` reading `left` instead of the equivalent default `start`) and the fit-zoom screenshot has 0 differing pixels.
 
 Still open: labels are not measured, so a label can overlap terrain (e.g. an out-of-range label over Crates); see FOLLOWUPS #22.
+
+### Shared rules library, multi-leg moves, Strict clamp, Rush (branch `rules-lib`, 2026-12-14)
+
+Owner requests on this branch:
+
+- **Multi-leg moves** (replaces implementation note 1). R4/R5 judge the activation's total (`testbed_unit.moved_in`, appended, default 0); R6 each leg. Reset when the activation ends, on a new round and on reset. A replay carries `used_in`, and `on_invoke` refuses it if `moved_in` changed since the proposal (a unit that moved out and back to `from` can't replay an old approval past its total). The ruler and summaries show leg and total.
+- **Strict clamps drags.** In Strict the drag destination is the farthest point towards the pointer within the remaining allowance of the declared mode, before blocking terrain and inside the board (`rules::movement::clamp_move`), with a note on the preview; the drop commits that point, still through `gate` (ownership, turn, activation and base overlap still Deny into a Draft). Assisted and Off keep the open drag with Warn/Deny colours. Consequence: R4's warning, R5 and the R6 terrain/edge denials are not reachable from a Strict drag any more; they show in Assisted (applied and logged) and in previews there.
+- **Rush button.** `testbed.rush {on}`; state `testbed_turn.rush_declared` (appended, default false). Declared: allowance 2×`move_in`, no R4 warning, and the unit can't attack (R7). It can be declared after a short move; cancelling once the total is past `move_in` is denied ("A1 has already moved more than 6\""). With no activation in progress it is pending on the turn row and applies to the next unit the active seat moves (only that seat can move in Strict/Assisted; in Off whoever moves next adopts it). Cleared at the end of an activation, when the active unit is removed, and on reset. **A Button, not a Toggle:** a Toggle's pressed state is `player.tool`, which the Attack tool already uses; the button's label ("Rush: off"/"Rush: on") and args (`{"on":true}`/`{"on":false}`) are updated in place by the new generic `engine::ui::set_widget_label` (RULESET_GUIDE §5). Undeclared rushes (Assisted/Off, or an override) still set `rushed` once the total passes `move_in`.
+- **Shared rules library.** `testbed/rules.rs` is gone; judge, pointer, project, actions and state use `crate::rules` (`docs/RULES_LIBRARY.md`). `TestbedTerrain` implements `rules::terrain::Obstacle`.
+
+Gate results for this branch: see the end of this file (updated after the run).

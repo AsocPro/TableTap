@@ -98,8 +98,8 @@ fn drag_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: ConnectionI
             };
             let w = World::load(ctx, game);
             let (to, note) = destination(game, &w, &d, &u, ev.x, ev.y);
-            if to.x == d.to_x && to.y == d.to_y {
-                return Ok(());
+            if to.x == d.to_x && to.y == d.to_y && note.is_none() {
+                return Ok(()); // unchanged (a clamped drag re-previews: its note may be new; writes are diffed)
             }
             let d = ctx.db.testbed_drag().connection_id().update(TestbedDrag { to_x: to.x, to_y: to.y, ..d });
             preview(ctx, game, &d, &u, note)
