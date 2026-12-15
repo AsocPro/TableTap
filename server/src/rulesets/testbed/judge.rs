@@ -130,6 +130,17 @@ pub fn leg_label(c: &LegCheck) -> String {
     format!("{} (total {} / {})", fmt_inches(c.leg), fmt_inches(c.total), fmt_limit(c.limit))
 }
 
+/// Every unit's base except the mover's, both seats: units block movement like walls (R6),
+/// not line of sight.
+pub fn other_bases(w: &World, mover: u64) -> Vec<Base<'_>> {
+    w.units.iter().filter(|o| o.id != mover).map(|o| Base { name: &o.name, centre: centre(o), radius: o.radius }).collect()
+}
+
+/// Terrain and other units in one slice, for `check_leg` and `clamp_move`.
+pub fn movement_obstacles<'a>(terrain: &'a [TestbedTerrain], bases: &'a [Base<'a>]) -> Vec<&'a dyn Obstacle> {
+    terrain.iter().map(|t| t as &dyn Obstacle).chain(bases.iter().map(|b| b as &dyn Obstacle)).collect()
+}
+
 /// What the R6 reason calls the board edge.
 const BOARD_EDGE: &str = "the board edge";
 
@@ -190,10 +201,9 @@ pub fn judge_move(w: &World, actor: Identity, u: &TestbedUnit, to: Pt) -> Verdic
     if c.band == Band::Over {
         return Verdict::Deny(too_far(&c)); // R5
     }
-    // R6, per leg: the swept path against blocking terrain, then the destination.
-    let others: Vec<Base> =
-        w.units.iter().filter(|o| o.id != u.id).map(|o| Base { name: &o.name, centre: centre(o), radius: o.radius }).collect();
-    if let Err(b) = check_leg(&w.terrain, &others, (w.board_w, w.board_h), centre(u), to, u.radius) {
+    // R6, per leg: the swept path against blocking terrain and every other unit, then the board.
+    let bases = other_bases(w, u.id);
+    if let Err(b) = check_leg(&movement_obstacles(&w.terrain, &bases), (w.board_w, w.board_h), centre(u), to, u.radius) {
         return Verdict::Deny(format!("Path blocked by {}", b.name(BOARD_EDGE)));
     }
     c.verdict(|_| format!("Rush: {} can't attack this activation", u.name), too_far) // R4

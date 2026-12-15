@@ -49,16 +49,19 @@ pub fn on_pointer(ctx: &ReducerContext, game: &Game, p: &Player, ev: &PointerEve
 
 /// Where the dragged unit would go for a pointer at (x, y): `pointer − grab`, clamped to the
 /// board; in **Strict** also clamped along the drag by `rules::movement::clamp_move` to the
-/// remaining allowance (of the declared mode), just before blocking terrain and inside the
+/// remaining allowance (of the declared mode), just before blocking terrain or another unit (base
+/// contact) and inside the
 /// board. Returns the point and, when Strict cut the drag short, a note for the preview
-/// (`max 6"`, `stopped at Wall`). Assisted and Off leave the drag open.
+/// (`max 6"`, `stopped at Wall`, `stopped at B2`). Assisted and Off leave the drag open.
 fn destination(game: &Game, w: &World, d: &TestbedDrag, u: &TestbedUnit, x: f32, y: f32) -> (Pt, Option<String>) {
     let raw = clamp_to_board(pt(x - d.grab_dx, y - d.grab_dy), game.board_w, game.board_h);
     if game.enforcement != EnforcementMode::Strict {
         return (raw, None);
     }
     let allowance = judge::allowance(w, u);
-    let c = clamp_move(centre(u), raw, SCALE.to_board(allowance.remaining()), u.radius, &w.terrain, (w.board_w, w.board_h));
+    let bases = judge::other_bases(w, u.id);
+    let obstacles = judge::movement_obstacles(&w.terrain, &bases);
+    let c = clamp_move(centre(u), raw, SCALE.to_board(allowance.remaining()), u.radius, &obstacles, (w.board_w, w.board_h));
     let note = match c.stop {
         Stop::Reached => None,
         Stop::Allowance => Some(format!("max {}", fmt_limit(allowance.limit))),

@@ -26,7 +26,7 @@ const RULE_LINES: [&str; 10] = [
     "R3 One activation per unit per round; finish it before the next.",
     "R4 Move up to Move in total per activation, in one or more legs. A Rush (declared, or past Move) allows 2× Move but no attack.",
     "R5 Never more than 2× Move in total.",
-    "R6 No leg may pass through walls or crates, end on a unit or leave the board.",
+    "R6 No leg may pass through walls, crates or other units, or leave the board.",
     "R7 A unit that rushed (declared, or moved more than Move) can't attack.",
     "R8 Targets must be within Range.",
     "R9 Ruins and walls block line of sight.",

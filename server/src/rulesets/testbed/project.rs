@@ -16,7 +16,7 @@ use crate::engine::scene::{self, ShapeSpec};
 use crate::engine::tables::Game;
 use crate::engine::types::{ShapeKind, TextAlign, TextBaseline, Verdict};
 use crate::rules::preview::{centred_text, ghost, los_line, range_ring, ring, ruler, text_at, text_beside, verdict_color, verdict_reason};
-use crate::rules::{fmt_inches, midpoint, Pt};
+use crate::rules::{distance, fmt_inches, midpoint, Pt};
 
 pub const TERRAIN: &str = "terrain";
 pub const UNITS: &str = "units";
@@ -145,17 +145,45 @@ pub fn show_drag_preview(
     }
     let leg = allowance.check(judge::move_inches(u, to));
     let [ruler_line, ruler_label] = ruler(from, to, &judge::leg_label(&leg), color, LABEL_SIZE + 1.0);
-    specs.extend([ruler_line, ghost(to, u.radius, color), ruler_label]);
-    if let Some(note) = note {
-        // Above the ruler label: why a Strict drag stopped short.
-        let mid = midpoint(from, to);
-        specs.push(centred_text(note, mid.x, mid.y - 24.0, LABEL_SIZE, color));
-    }
+    specs.extend([ruler_line, ghost(to, u.radius, color)]);
     let reason = verdict_reason(v);
-    if !reason.is_empty() {
-        specs.push(text_beside(reason, to, u.radius, to.y, LABEL_SIZE + 1.0, color, w.board_w));
+    if distance(from, to) < SHORT_LEG_RADII * u.radius {
+        // Short leg: the midpoint is on the unit, so stack ruler label, reason and note beside the
+        // ghost, on the side away from the unit.
+        let mut beside = |text: &str, dy: f32, size: f32| specs.push(beside_away(text, from, to, u.radius, to.y + dy, size, color));
+        beside(&ruler_label.text, -14.0, LABEL_SIZE + 1.0);
+        if !reason.is_empty() {
+            beside(reason, 0.0, LABEL_SIZE + 1.0);
+        }
+        if let Some(note) = note {
+            beside(note, if reason.is_empty() { 0.0 } else { 14.0 }, LABEL_SIZE);
+        }
+    } else {
+        specs.push(ruler_label);
+        if let Some(note) = note {
+            // Above the ruler label: why a Strict drag stopped short.
+            let mid = midpoint(from, to);
+            specs.push(centred_text(note, mid.x, mid.y - 24.0, LABEL_SIZE, color));
+        }
+        if !reason.is_empty() {
+            specs.push(text_beside(reason, to, u.radius, to.y, LABEL_SIZE + 1.0, color, w.board_w));
+        }
     }
     scene::ui_set_entity_shapes(ctx, u.game_id, viewer, l, u.id, specs)
+}
+
+/// A leg shorter than this many base radii gets its labels beside the ghost (the midpoint label
+/// would sit on the unit).
+const SHORT_LEG_RADII: f32 = 3.0;
+
+/// Text beside the ghost at `to` (radius `r`), vertically centred on `y`, on the side away from
+/// the unit at `from`.
+fn beside_away(text: &str, from: Pt, to: Pt, r: f32, y: f32, size: f32, fill: &str) -> ShapeSpec {
+    let right = to.x >= from.x;
+    let mut s = text_at(text, if right { to.x + r + 4.0 } else { to.x - r - 4.0 }, y, size, fill);
+    s.align = if right { TextAlign::Left } else { TextAlign::Right };
+    s.baseline = TextBaseline::Middle;
+    s
 }
 
 pub fn hide_drag_preview(ctx: &ReducerContext, game_id: u64, viewer: Identity, unit_id: u64) {
