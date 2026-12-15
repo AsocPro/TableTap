@@ -94,6 +94,11 @@ pub struct TestbedTurn {
     pub active_seat: u8,
     /// The unit mid-activation (it has moved and may move again or attack).
     pub active_unit: Option<u64>,
+    /// The Rush button: the active seat declared a rush (2× Move, no attack). It applies to
+    /// `active_unit`, or, with no activation in progress, to the next unit the seat moves.
+    /// Cleared when an activation ends and on reset. Appended (`rules-lib`).
+    #[default(false)]
+    pub rush_declared: bool,
 }
 
 /// A drag in progress (one per connection; a unit can be held by one pointer only). The unit

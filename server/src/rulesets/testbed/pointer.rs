@@ -1,7 +1,8 @@
 //! `on_pointer` (docs/rulesets/TESTBED.md, "Pointer handling").
 //!
 //! - No tool: drag to move. Down on a unit starts a drag; Move previews the destination (the
-//!   unit stays put) coloured by `judge`; Up proposes `testbed.move` through the gate; Cancel
+//!   unit stays put) coloured by `judge` (in Strict the destination is clamped to the remaining
+//!   allowance, terrain and board); Up proposes `testbed.move` through the gate; Cancel
 //!   drops the drag.
 //! - Attack tool: Down on your own unit picks the attacker; Down on any other unit with an
 //!   attacker picked proposes `testbed.attack` through the gate; Down on the attacker again or on
@@ -20,9 +21,10 @@ use super::{ATTACK_ACTION, MOVE_ACTION, SCALE, TOOL_ATTACK};
 use crate::engine::enforce::gate;
 use crate::engine::log::log;
 use crate::engine::tables::{Game, Player};
-use crate::engine::types::{Gate, LogKind, PointerEvent, PointerKind, Proposal, SceneRef};
+use crate::engine::types::{EnforcementMode, Gate, LogKind, PointerEvent, PointerKind, Proposal, SceneRef};
 use crate::rules::geom::clamp_to_board;
-use crate::rules::{distance, pt, Pt};
+use crate::rules::movement::{clamp_move, Stop};
+use crate::rules::{distance, fmt_limit, pt, Pt};
 
 /// A drop closer than this (board units) to the unit's centre is a click, not a move.
 const CLICK_SLOP: f32 = 0.5;
@@ -45,8 +47,25 @@ pub fn on_pointer(ctx: &ReducerContext, game: &Game, p: &Player, ev: &PointerEve
 // Drag to move
 // ---------------------------------------------------------------------------
 
-fn destination(game: &Game, d: &TestbedDrag, x: f32, y: f32) -> Pt {
-    clamp_to_board(pt(x - d.grab_dx, y - d.grab_dy), game.board_w, game.board_h)
+/// Where the dragged unit would go for a pointer at (x, y): `pointer − grab`, clamped to the
+/// board; in **Strict** also clamped along the drag by `rules::movement::clamp_move` to the
+/// remaining allowance (of the declared mode), just before blocking terrain and inside the
+/// board. Returns the point and, when Strict cut the drag short, a note for the preview
+/// (`max 6"`, `stopped at Wall`). Assisted and Off leave the drag open.
+fn destination(game: &Game, w: &World, d: &TestbedDrag, u: &TestbedUnit, x: f32, y: f32) -> (Pt, Option<String>) {
+    let raw = clamp_to_board(pt(x - d.grab_dx, y - d.grab_dy), game.board_w, game.board_h);
+    if game.enforcement != EnforcementMode::Strict {
+        return (raw, None);
+    }
+    let allowance = judge::allowance(w, u);
+    let c = clamp_move(centre(u), raw, SCALE.to_board(allowance.remaining()), u.radius, &w.terrain, (w.board_w, w.board_h));
+    let note = match c.stop {
+        Stop::Reached => None,
+        Stop::Allowance => Some(format!("max {}", fmt_limit(allowance.limit))),
+        Stop::Obstacle(name) => Some(format!("stopped at {}", name)),
+        Stop::Edge => Some("stopped at the board edge".to_string()),
+    };
+    (c.to, note)
 }
 
 fn drag_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: ConnectionId, ev: &PointerEvent, hit: Option<SceneRef>) -> Result<(), String> {
@@ -69,7 +88,7 @@ fn drag_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: ConnectionI
                 to_x: u.x,
                 to_y: u.y,
             });
-            preview(ctx, game, &d, &u)
+            preview(ctx, game, &d, &u, None)
         }
         PointerKind::Move => {
             let Some(d) = drag else { return Ok(()) };
@@ -77,22 +96,23 @@ fn drag_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: ConnectionI
                 release_drag(ctx, &d);
                 return Ok(());
             };
-            let to = destination(game, &d, ev.x, ev.y);
+            let w = World::load(ctx, game);
+            let (to, note) = destination(game, &w, &d, &u, ev.x, ev.y);
             if to.x == d.to_x && to.y == d.to_y {
                 return Ok(());
             }
             let d = ctx.db.testbed_drag().connection_id().update(TestbedDrag { to_x: to.x, to_y: to.y, ..d });
-            preview(ctx, game, &d, &u)
+            preview(ctx, game, &d, &u, note)
         }
         PointerKind::Up => {
             let Some(d) = drag else { return Ok(()) };
             release_drag(ctx, &d);
             let Some(u) = ctx.db.testbed_unit().id().find(d.unit_id) else { return Ok(()) };
-            let to = destination(game, &d, ev.x, ev.y);
-            if distance(centre(&u), to) <= CLICK_SLOP {
-                return Ok(()); // a click
-            }
             let w = World::load(ctx, game);
+            let (to, _) = destination(game, &w, &d, &u, ev.x, ev.y);
+            if distance(centre(&u), to) <= CLICK_SLOP {
+                return Ok(()); // a click (or a Strict drag clamped to nothing)
+            }
             let args = MoveArgs { unit: u.id, from_x: u.x, from_y: u.y, to_x: to.x, to_y: to.y, used_in: u.moved_in };
             let leg = judge::allowance(&w, &u).check(judge::move_inches(&u, to));
             let proposal = Proposal {
@@ -111,11 +131,11 @@ fn drag_pointer(ctx: &ReducerContext, game: &Game, p: &Player, conn: ConnectionI
     }
 }
 
-fn preview(ctx: &ReducerContext, game: &Game, d: &TestbedDrag, u: &TestbedUnit) -> Result<(), String> {
+fn preview(ctx: &ReducerContext, game: &Game, d: &TestbedDrag, u: &TestbedUnit, note: Option<String>) -> Result<(), String> {
     let w = World::load(ctx, game);
     let to = pt(d.to_x, d.to_y);
     let v = judge::judge_move(&w, d.identity, u, to);
-    project::show_drag_preview(ctx, d.identity, &w, u, to, &v)
+    project::show_drag_preview(ctx, d.identity, &w, u, to, &v, note.as_deref())
 }
 
 /// Gate, then `on_invoke` on Proceed. A failing `on_invoke` is logged instead of returned, so the

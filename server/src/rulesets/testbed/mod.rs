@@ -36,6 +36,7 @@ pub const END_ACTION: &str = "testbed.end";
 pub const TOOL_ACTION: &str = "testbed.tool";
 pub const SETTINGS_ACTION: &str = "testbed.settings";
 pub const RESET_ACTION: &str = "testbed.reset";
+pub const RUSH_ACTION: &str = "testbed.rush";
 
 /// `player.tool` of the Attack toggle.
 pub const TOOL_ATTACK: &str = "attack";

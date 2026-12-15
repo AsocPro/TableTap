@@ -45,7 +45,7 @@ pub fn create_board(ctx: &ReducerContext, game_id: u64) {
         ctx.db.testbed_settings().insert(default_settings(game_id));
     }
     if ctx.db.testbed_turn().game_id().find(game_id).is_none() {
-        ctx.db.testbed_turn().insert(TestbedTurn { game_id, round: 1, active_seat: 0, active_unit: None });
+        ctx.db.testbed_turn().insert(TestbedTurn { game_id, round: 1, active_seat: 0, active_unit: None, rush_declared: false });
     }
     if ctx.db.testbed_terrain().game_id().filter(&game_id).next().is_none() {
         for (name, x, y, w, h, blocks_movement, blocks_los, fill, opacity) in TERRAIN {
@@ -75,7 +75,7 @@ pub fn turn(ctx: &ReducerContext, game_id: u64) -> TestbedTurn {
         .testbed_turn()
         .game_id()
         .find(game_id)
-        .unwrap_or(TestbedTurn { game_id, round: 1, active_seat: 0, active_unit: None })
+        .unwrap_or(TestbedTurn { game_id, round: 1, active_seat: 0, active_unit: None, rush_declared: false })
 }
 
 pub fn write_turn(ctx: &ReducerContext, t: TestbedTurn) {
@@ -140,12 +140,13 @@ pub fn remove_unit(ctx: &ReducerContext, game_id: u64, unit_id: u64) {
     let mut t = turn(ctx, game_id);
     if t.active_unit == Some(unit_id) {
         t.active_unit = None;
+        t.rush_declared = false;
         write_turn(ctx, t);
     }
 }
 
 /// Ends `unit_id`'s activation (TESTBED.md "Ending an activation"): mark it activated, clear
-/// `rushed`, `moved_in` and `active_unit`; pass the turn on, or keep it, or start a new round.
+/// `rushed`, `moved_in`, `active_unit` and the declared rush; pass the turn on, or keep it, or start a new round.
 pub fn end_activation(ctx: &ReducerContext, game: &Game, unit_id: u64) -> Result<(), String> {
     let mut t = turn(ctx, game.id);
     let mut this_seat = t.active_seat;
@@ -156,6 +157,7 @@ pub fn end_activation(ctx: &ReducerContext, game: &Game, unit_id: u64) -> Result
     if t.active_unit == Some(unit_id) {
         t.active_unit = None;
     }
+    t.rush_declared = false;
     let units: Vec<TestbedUnit> = ctx.db.testbed_unit().game_id().filter(&game.id).collect();
     let mut unactivated = vec![0u32; SEATS as usize];
     let mut alive = vec![0u32; SEATS as usize];
@@ -213,7 +215,7 @@ pub fn reset(ctx: &ReducerContext, game: &Game) {
             .unwrap_or_else(|| FALLBACK_COLOR.to_string());
         hand_out_units(ctx, game.id, s.identity, s.seat, &color);
     }
-    write_turn(ctx, TestbedTurn { game_id: game.id, round: 1, active_seat: 0, active_unit: None });
+    write_turn(ctx, TestbedTurn { game_id: game.id, round: 1, active_seat: 0, active_unit: None, rush_declared: false });
 }
 
 pub fn release_drag(ctx: &ReducerContext, d: &TestbedDrag) {

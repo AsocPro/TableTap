@@ -5,11 +5,11 @@
 use serde::Deserialize;
 use spacetimedb::{ReducerContext, Table};
 
-use super::judge::{self, default_settings, leg_label, AttackArgs, MoveArgs, World};
+use super::judge::{self, default_settings, leg_label, AttackArgs, MoveArgs, RushArgs, World};
 use super::state;
 use super::tables::*;
 use super::{project, ui};
-use super::{ATTACK_ACTION, END_ACTION, MOVE_ACTION, RESET_ACTION, SCALE, SETTINGS_ACTION, TOOL_ACTION, TOOL_ATTACK};
+use super::{ATTACK_ACTION, END_ACTION, MOVE_ACTION, RESET_ACTION, RUSH_ACTION, SCALE, SETTINGS_ACTION, TOOL_ACTION, TOOL_ATTACK};
 use crate::engine::log::log;
 use crate::engine::tables::{Game, Player};
 use crate::engine::types::{LogKind, Proposal};
@@ -60,6 +60,15 @@ pub fn move_summary(name: &str, c: &LegCheck) -> String {
     format!("Move {} {}", name, leg_label(c))
 }
 
+/// `Declare a rush (A1)` / `Cancel the rush (A1)`; no name before the seat's next move.
+pub fn rush_summary(on: bool, unit: Option<&str>) -> String {
+    let what = if on { "Declare a rush" } else { "Cancel the rush" };
+    match unit {
+        Some(n) => format!("{} ({})", what, n),
+        None => what.to_string(),
+    }
+}
+
 pub fn attack_summary(attacker: &str, target: &str, inches: f32) -> String {
     format!("{} attacks {} ({})", attacker, target, fmt_inches(inches))
 }
@@ -81,6 +90,10 @@ pub fn summarize(ctx: &ReducerContext, game: &Game, action_id: &str, args_json: 
             )
         }),
         RESET_ACTION => Some("Reset the game".to_string()),
+        RUSH_ACTION => serde_json::from_str::<RushArgs>(args_json).ok().map(|a| {
+            let active = state::turn(ctx, game.id).active_unit.and_then(|id| unit_in_game(ctx, game, id));
+            rush_summary(a.on, active.as_ref().map(|u| u.name.as_str()))
+        }),
         _ => None,
     }
 }
@@ -93,6 +106,18 @@ pub fn on_invoke(ctx: &ReducerContext, game: &Game, p: &Player, pr: &Proposal) -
             let active = state::turn(ctx, game.id).active_unit.ok_or_else(|| "No activation in progress".to_string())?;
             log(ctx, game.id, Some(p.identity), LogKind::Action, pr.summary.clone(), None);
             state::end_activation(ctx, game, active)
+        }
+        RUSH_ACTION => {
+            let a: RushArgs = serde_json::from_str(&pr.args_json).map_err(|e| bad_args(RUSH_ACTION, e))?;
+            let mut t = state::turn(ctx, game.id);
+            if t.rush_declared == a.on {
+                return Ok(()); // already so (a replay or a double click)
+            }
+            t.rush_declared = a.on;
+            state::write_turn(ctx, t);
+            ui::refresh_rush_button(ctx, game);
+            log(ctx, game.id, Some(p.identity), LogKind::Action, pr.summary.clone(), None);
+            Ok(())
         }
         TOOL_ACTION => {
             let args: ToolArgs = serde_json::from_str(&pr.args_json).map_err(|e| bad_args(TOOL_ACTION, e))?;
@@ -150,7 +175,7 @@ pub fn on_invoke(ctx: &ReducerContext, game: &Game, p: &Player, pr: &Proposal) -
 /// `testbed.move`: the unit must still exist in this game, stand at `from` (±0.5) and have the
 /// `moved_in` it had when proposed (else the replay is stale). The destination is clamped so the
 /// base stays on the board (Off mode skips the board rule). The leg is added to `moved_in`, read
-/// from the stored row, and `rushed` is set once the total passes `move_in`.
+/// from the stored row, and `rushed` is set once the total passes `move_in` (declared or not).
 fn apply_move(ctx: &ReducerContext, game: &Game, p: &Player, pr: &Proposal) -> Result<(), String> {
     let a: MoveArgs = serde_json::from_str(&pr.args_json).map_err(|e| bad_args(MOVE_ACTION, e))?;
     if ![a.from_x, a.from_y, a.to_x, a.to_y, a.used_in].iter().all(|v| v.is_finite()) {
@@ -165,7 +190,7 @@ fn apply_move(ctx: &ReducerContext, game: &Game, p: &Player, pr: &Proposal) -> R
     let c = judge::allowance(&w, &u).check(SCALE.inches_between(pt(u.x, u.y), to));
     let summary = move_summary(&u.name, &c);
     let id = u.id;
-    ctx.db.testbed_unit().id().update(TestbedUnit { x: to.x, y: to.y, rushed: u.rushed || c.past_limit(), moved_in: c.total, ..u });
+    ctx.db.testbed_unit().id().update(TestbedUnit { x: to.x, y: to.y, rushed: u.rushed || judge::past_move(&w, c.total), moved_in: c.total, ..u });
     let mut t = state::turn(ctx, game.id);
     t.active_unit = Some(id);
     state::write_turn(ctx, t);

@@ -16,7 +16,7 @@ use crate::engine::scene::{self, ShapeSpec};
 use crate::engine::tables::Game;
 use crate::engine::types::{ShapeKind, TextAlign, TextBaseline, Verdict};
 use crate::rules::preview::{centred_text, ghost, los_line, range_ring, ring, ruler, text_at, text_beside, verdict_color, verdict_reason};
-use crate::rules::{fmt_inches, Pt};
+use crate::rules::{fmt_inches, midpoint, Pt};
 
 pub const TERRAIN: &str = "terrain";
 pub const UNITS: &str = "units";
@@ -118,23 +118,39 @@ pub fn delete_unit_shapes(ctx: &ReducerContext, game_id: u64, unit_id: u64) {
 // ---------------------------------------------------------------------------
 
 /// The drag preview, from the unit's current centre: dashed range rings at the *remaining*
-/// normal and rush allowance (a ring that is used up is not drawn), a ruler to `to` labelled
+/// normal and rush allowance (a ring that is used up is not drawn; a declared rush has one), a ruler to `to` labelled
 /// with the leg and the activation's total (`3.0" (total 6.0" / 6")`), and a ghost at `to`,
-/// coloured by the verdict, with its reason.
-pub fn show_drag_preview(ctx: &ReducerContext, viewer: Identity, w: &World, u: &TestbedUnit, to: Pt, v: &Verdict) -> Result<(), String> {
+/// coloured by the verdict, with its reason; `note` (Strict clamp) goes above the ruler label.
+pub fn show_drag_preview(
+    ctx: &ReducerContext,
+    viewer: Identity,
+    w: &World,
+    u: &TestbedUnit,
+    to: Pt,
+    v: &Verdict,
+    note: Option<&str>,
+) -> Result<(), String> {
     let l = layer(ctx, u.game_id, UI);
     let color = verdict_color(v);
     let from = centre(u);
     let allowance = judge::allowance(w, u);
     let mut specs = Vec::new();
-    for (inches, width, opacity) in [(allowance.remaining(), 1.5, 0.6), (allowance.remaining_max(), 1.0, 0.35)] {
-        if inches > 0.0 {
-            specs.push(range_ring(from, SCALE.to_board(inches), RANGE_RING, width, opacity, RANGE_DASH));
-        }
+    // With a declared rush the two are the same ring (2× Move left), drawn once.
+    let (normal, max) = (allowance.remaining(), allowance.remaining_max());
+    if normal > 0.0 {
+        specs.push(range_ring(from, SCALE.to_board(normal), RANGE_RING, 1.5, 0.6, RANGE_DASH));
+    }
+    if max > normal {
+        specs.push(range_ring(from, SCALE.to_board(max), RANGE_RING, 1.0, 0.35, RANGE_DASH));
     }
     let leg = allowance.check(judge::move_inches(u, to));
     let [ruler_line, ruler_label] = ruler(from, to, &judge::leg_label(&leg), color, LABEL_SIZE + 1.0);
     specs.extend([ruler_line, ghost(to, u.radius, color), ruler_label]);
+    if let Some(note) = note {
+        // Above the ruler label: why a Strict drag stopped short.
+        let mid = midpoint(from, to);
+        specs.push(centred_text(note, mid.x, mid.y - 24.0, LABEL_SIZE, color));
+    }
     let reason = verdict_reason(v);
     if !reason.is_empty() {
         specs.push(text_beside(reason, to, u.radius, to.y, LABEL_SIZE + 1.0, color, w.board_w));
@@ -203,7 +219,7 @@ pub fn rebuild(ctx: &ReducerContext, game: &Game) -> Result<(), String> {
     for d in drags {
         if let Some(u) = w.unit(d.unit_id) {
             let to = Pt { x: d.to_x, y: d.to_y };
-            show_drag_preview(ctx, d.identity, &w, u, to, &judge::judge_move(&w, d.identity, u, to))?;
+            show_drag_preview(ctx, d.identity, &w, u, to, &judge::judge_move(&w, d.identity, u, to), None)?;
         }
     }
     let mut attackers: Vec<TestbedAttacker> = ctx.db.testbed_attacker().game_id().filter(&game.id).collect();

@@ -6,11 +6,11 @@ use serde::{Deserialize, Serialize};
 use spacetimedb::{Identity, ReducerContext};
 
 use super::tables::*;
-use super::{ATTACK_ACTION, END_ACTION, MOVE_ACTION, SCALE};
+use super::{ATTACK_ACTION, END_ACTION, MOVE_ACTION, RUSH_ACTION, SCALE};
 use crate::engine::tables::Game;
 use crate::engine::types::{Proposal, Verdict};
 use crate::rules::terrain::{check_leg, los_blocker, Base, Obstacle, Shape, TerrainProps};
-use crate::rules::movement::{Allowance, Band, LegCheck};
+use crate::rules::movement::{Allowance, Band, LegCheck, EPSILON};
 use crate::rules::{fmt_inches, fmt_limit, pt, Pt, Rect};
 
 /// `testbed.move` args.
@@ -32,6 +32,12 @@ pub struct MoveArgs {
 pub struct AttackArgs {
     pub attacker: u64,
     pub target: u64,
+}
+
+/// `testbed.rush` args: what pressing the Rush button does (`on`: declare, `!on`: cancel).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RushArgs {
+    pub on: bool,
 }
 
 /// The state the rules read, loaded once per judgement.
@@ -57,7 +63,7 @@ impl World {
             .testbed_turn()
             .game_id()
             .find(game.id)
-            .unwrap_or(TestbedTurn { game_id: game.id, round: 1, active_seat: 0, active_unit: None });
+            .unwrap_or(TestbedTurn { game_id: game.id, round: 1, active_seat: 0, active_unit: None, rush_declared: false });
         let mut units: Vec<TestbedUnit> = ctx.db.testbed_unit().game_id().filter(&game.id).collect();
         units.sort_by_key(|u| u.id);
         let mut terrain: Vec<TestbedTerrain> = ctx.db.testbed_terrain().game_id().filter(&game.id).collect();
@@ -96,10 +102,27 @@ pub fn move_inches(u: &TestbedUnit, to: Pt) -> f32 {
     SCALE.inches_between(centre(u), to)
 }
 
-/// The unit's allowance this activation (R4/R5): `move_in` normally, up to 2×`move_in` as a
-/// rush, minus what it already moved.
+/// Whether a declared rush applies to `u`: it is the active unit, or no activation is in
+/// progress (the declaration waits for the next unit the seat moves).
+pub fn rush_declared(w: &World, u: &TestbedUnit) -> bool {
+    w.turn.rush_declared && w.turn.active_unit.map_or(true, |id| id == u.id)
+}
+
+/// The unit's allowance this activation (R4/R5), minus what it already moved: with a declared
+/// rush, 2×`move_in` and nothing more; otherwise `move_in`, extendable to 2×`move_in` as an
+/// undeclared rush (R4's Warn).
 pub fn allowance(w: &World, u: &TestbedUnit) -> Allowance {
-    Allowance::new(w.settings.move_in, Some(2.0 * w.settings.move_in), u.moved_in)
+    let m = w.settings.move_in;
+    if rush_declared(w, u) {
+        Allowance::new(2.0 * m, None, u.moved_in)
+    } else {
+        Allowance::new(m, Some(2.0 * m), u.moved_in)
+    }
+}
+
+/// Whether a total counts as rushed (past `move_in`, whatever was declared).
+pub fn past_move(w: &World, total: f32) -> bool {
+    total > w.settings.move_in + EPSILON
 }
 
 /// The ruler label and the leg part of summaries: `3.0" (total 6.0" / 6")`.
@@ -116,6 +139,7 @@ pub enum Act {
     Move { unit: u64, to: Pt },
     Attack { attacker: u64, target: u64 },
     End,
+    Rush { on: bool },
     Other,
 }
 
@@ -130,6 +154,10 @@ pub fn parse(pr: &Proposal) -> Act {
             Err(_) => Act::Other,
         },
         END_ACTION => Act::End,
+        RUSH_ACTION => match serde_json::from_str::<RushArgs>(&pr.args_json) {
+            Ok(a) => Act::Rush { on: a.on },
+            Err(_) => Act::Other,
+        },
         _ => Act::Other,
     }
 }
@@ -176,7 +204,7 @@ pub fn judge_attack(w: &World, actor: Identity, a: &TestbedUnit, t: &TestbedUnit
     if let Err(reason) = may_activate(w, actor, a) {
         return Verdict::Deny(reason);
     }
-    if a.rushed {
+    if a.rushed || rush_declared(w, a) {
         return Verdict::Deny(format!("{} rushed this activation", a.name)); // R7
     }
     if t.owner == a.owner || t.id == a.id {
@@ -190,6 +218,22 @@ pub fn judge_attack(w: &World, actor: Identity, a: &TestbedUnit, t: &TestbedUnit
         return Verdict::Deny(format!("No line of sight ({})", block.name)); // R9
     }
     Verdict::Allow
+}
+
+/// The Rush button. It targets the active unit (its owner only); with no activation in
+/// progress, a player of the active seat declares for their next move. Cancelling is refused
+/// once the total is past `move_in`: the unit has already rushed.
+fn judge_rush(w: &World, actor: Identity, on: bool) -> Verdict {
+    match w.turn.active_unit.and_then(|id| w.unit(id)) {
+        Some(u) if u.owner != actor => Verdict::Deny("Not your unit".to_string()),
+        Some(u) if !on && past_move(w, u.moved_in) => {
+            Verdict::Deny(format!("{} has already moved more than {}", u.name, fmt_limit(w.settings.move_in)))
+        }
+        Some(_) => Verdict::Allow,
+        None if !w.units.iter().any(|u| u.owner == actor) => Verdict::Deny("Not your unit".to_string()),
+        None if !w.units.iter().any(|u| u.owner == actor && u.seat == w.turn.active_seat) => Verdict::Deny("Not your turn".to_string()),
+        None => Verdict::Allow,
+    }
 }
 
 /// `Ruleset::judge` on a loaded world. Missing units and malformed args are allowed here and
@@ -212,6 +256,7 @@ pub fn verdict(w: &World, actor: Identity, act: &Act) -> Verdict {
             None if !w.units.iter().any(|u| u.owner == actor) => Verdict::Deny("Not your unit".to_string()),
             None => Verdict::Allow,
         },
+        Act::Rush { on } => judge_rush(w, actor, *on),
         Act::Other => Verdict::Allow,
     }
 }

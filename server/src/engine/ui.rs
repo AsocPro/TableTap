@@ -179,6 +179,23 @@ pub fn set_widget_text(ctx: &ReducerContext, game_id: u64, panel_key: &str, orde
     true
 }
 
+/// Sets one widget's `label` and fixed `args_json` in place (the widget at `order` in the panel
+/// `panel_key`), writing only on change; `false` if there is no such widget. For a Button whose
+/// label shows a state ("Rush: off") and whose args say what pressing it does (`{"on":true}`):
+/// the widget keeps its id, so the client updates the button instead of rebuilding the panel.
+pub fn set_widget_label(ctx: &ReducerContext, game_id: u64, panel_key: &str, order: i32, label: &str, args_json: &str) -> bool {
+    let Some(panel) = ctx.db.panel().game_id().filter(&game_id).find(|p| p.key == panel_key) else {
+        return false;
+    };
+    let Some(w) = ctx.db.widget().game_id().filter(&game_id).find(|w| w.panel_id == panel.id && w.order == order) else {
+        return false;
+    };
+    if w.label != label || w.args_json != args_json {
+        ctx.db.widget().id().update(Widget { label: label.to_string(), args_json: args_json.to_string(), ..w });
+    }
+    true
+}
+
 /// Sets a player's tool (writes only on change).
 pub fn set_tool(ctx: &ReducerContext, player: &Player, tool: &str) {
     if player.tool != tool {
