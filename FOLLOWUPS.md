@@ -171,3 +171,4 @@ Nothing here blocks new feature work.
 - **Rush label is global** (everyone sees "Rush: on"): fine for alternating activations; a per-viewer label would need an `Audience::One` widget per seat.
 - **The drag preview's clamp note is not redrawn by `rebuild_scene`** (rebuild shows the stored, already clamped `to` without the note until the next pointer move).
 - **`make test` runs host-target tests in the shared cargo target volume** (same lock as `build-server`), so it waits for a concurrent build and vice versa.
+- **Short legs crowd the preview:** the ruler label sits 10 units above the midpoint, so on a ~1" leg it overlaps the unit and the "max 6\"" note; a remaining-allowance ring under ~1.2" is hidden under the base. Offsetting labels by the leg's direction (or a minimum offset from the base) would fix it.
